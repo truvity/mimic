@@ -115,7 +115,7 @@ func (m *mailpit) do(ctx context.Context, method, path string, q url.Values, bod
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd) //nolint:gosec // u is the operator's mail.mailpit_url and a fixed path of Mailpit's API
+	req, err := http.NewRequestWithContext(ctx, method, u, rd) //nolint:gosec // u is the operator's MIMIC_MAILPIT_URL and a fixed path of Mailpit's API
 	if err != nil {
 		return err
 	}

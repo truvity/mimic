@@ -7,7 +7,7 @@
 // The session's sluis `groups` say which tenants' identities the subject may use, and every token mimic mints names
 // the real subject in `act` (RFC 8693, section 4.1).
 //
-// With mail.mailpit_url set, it also shows the mail of its tenants' test domains, one mailbox per identity, read from
+// With MIMIC_MAILPIT_URL set, it also shows the mail of its tenants' test domains, one mailbox per identity, read from
 // the installation's Mailpit (ADR 0057, mail.go).
 //
 // It runs on development only: New refuses a config whose environment is not "devel". It is a test tool, never part

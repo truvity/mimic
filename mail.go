@@ -109,7 +109,7 @@ func (s *Server) mailRoutes(m *http.ServeMux, p string, t *tenant) {
 	m.HandleFunc("POST "+p+"/mail/{identity}/delete", t.pageDelete)
 }
 
-const mailOff = "the mailboxes are off: mimic's config has no mail.mailpit_url"
+const mailOff = "the mailboxes are off: the environment variable " + MailpitURLEnv + " is not set"
 
 // mailError answers an API request with a JSON error.
 func mailError(w http.ResponseWriter, status int, code, description string) {

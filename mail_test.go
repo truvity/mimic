@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -449,7 +450,7 @@ func TestTheMailboxesAreOffWithoutMailpit(t *testing.T) {
 	b := m.HandOff("ci-job-1", []string{actA})
 	for _, p := range []string{"/mailboxes/alice/messages", "/mail/alice", "/mail"} {
 		status, body, _ := call(t, b, http.MethodGet, issuer+p)
-		if status != http.StatusNotImplemented || !strings.Contains(string(body), "mail.mailpit_url") {
+		if status != http.StatusNotImplemented || !strings.Contains(string(body), mimic.MailpitURLEnv) {
 			t.Fatalf("%s answered %d: %s", p, status, body)
 		}
 	}
@@ -524,6 +525,23 @@ func TestTheMailConfig(t *testing.T) {
 				t.Fatalf("taken")
 			}
 		})
+	}
+	// The URL comes from the environment, never from the file.
+	t.Setenv(mimic.MailpitURLEnv, "http://mimic-mailpit.mimic.svc.cluster.local:8025")
+	if c, err := mimic.LoadConfig("mimic.example.yaml"); err != nil || c.Mail.MailpitURL != "http://mimic-mailpit.mimic.svc.cluster.local:8025" {
+		t.Fatalf("the environment's Mailpit URL was not read: %v", err)
+	}
+	t.Setenv(mimic.MailpitURLEnv, "")
+	if c, err := mimic.LoadConfig("mimic.example.yaml"); err != nil || c.Mail.Enabled() {
+		t.Fatalf("an empty %s turned the mailboxes on: %v", mimic.MailpitURLEnv, err)
+	}
+	t.Setenv(mimic.MailpitURLEnv, "ftp://mimic-mailpit")
+	if _, err := mimic.LoadConfig("mimic.example.yaml"); err == nil {
+		t.Fatalf("a bad %s was taken", mimic.MailpitURLEnv)
+	}
+	doc, _ := os.ReadFile("mimic.example.yaml")
+	if _, err := mimic.ParseConfig(append(doc, []byte("mail: {mailpit_url: http://x}\n")...)); err == nil {
+		t.Fatalf("a mail key in the file was taken")
 	}
 	// Two tenants of one act-as group may share a mail domain; the in-cluster Mailpit is plain http.
 	c = mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")

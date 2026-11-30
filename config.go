@@ -41,8 +41,10 @@ type Config struct {
 	SessionTTL time.Duration `yaml:"session_ttl"`
 	Keys       Keys          `yaml:"keys"`
 	Sluis      Sluis         `yaml:"sluis"`
-	// Mail is the mailbox feature (ADR 0057, "Virtual mailboxes"); it is off when Mail.MailpitURL is empty.
-	Mail    Mail     `yaml:"mail"`
+	// Mail is the mailbox feature (ADR 0057, "Virtual mailboxes"); it is off when Mail.MailpitURL is empty. It is not
+	// a key of the file: ParseConfig reads it from the environment variable MailpitURLEnv, so a deployment turns the
+	// mailboxes on beside a config file that an older mimic reads too.
+	Mail    Mail     `yaml:"-"`
 	Tenants []Tenant `yaml:"tenants"`
 }
 
@@ -51,8 +53,11 @@ type Config struct {
 type Mail struct {
 	// MailpitURL is the base URL of Mailpit's HTTP API, such as http://mimic-mailpit.mimic.svc.cluster.local:8025.
 	// Empty turns the mailboxes off, and their pages and API say so.
-	MailpitURL string `yaml:"mailpit_url"`
+	MailpitURL string `yaml:"-"`
 }
+
+// MailpitURLEnv is the environment variable that holds Mail.MailpitURL; unset or empty turns the mailboxes off.
+const MailpitURLEnv = "MIMIC_MAILPIT_URL"
 
 // Enabled says whether the mailboxes are on.
 func (m *Mail) Enabled() bool { return m.MailpitURL != "" }
@@ -137,6 +142,7 @@ func ParseConfig(b []byte) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	c.Mail.MailpitURL = os.Getenv(MailpitURLEnv)
 	if err := c.Check(); err != nil {
 		return nil, err
 	}
@@ -183,7 +189,7 @@ func (c *Config) Check() error {
 	errs = append(errs, c.Sluis.check()...)
 	if c.Mail.Enabled() {
 		if err := checkMailpitURL(c.Mail.MailpitURL); err != nil {
-			bad("mail.mailpit_url: %v", err)
+			bad("%s: %v", MailpitURLEnv, err)
 		}
 	}
 	if len(c.Tenants) == 0 {
