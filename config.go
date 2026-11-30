@@ -41,8 +41,21 @@ type Config struct {
 	SessionTTL time.Duration `yaml:"session_ttl"`
 	Keys       Keys          `yaml:"keys"`
 	Sluis      Sluis         `yaml:"sluis"`
-	Tenants    []Tenant      `yaml:"tenants"`
+	// Mail is the mailbox feature (ADR 0057, "Virtual mailboxes"); it is off when Mail.MailpitURL is empty.
+	Mail    Mail     `yaml:"mail"`
+	Tenants []Tenant `yaml:"tenants"`
 }
+
+// Mail is where mimic reads the mail that its tenants' test domains receive: the HTTP API of the Mailpit that is the
+// installation's SMTP sink. mimic is that API's only client; nobody else reaches it.
+type Mail struct {
+	// MailpitURL is the base URL of Mailpit's HTTP API, such as http://mimic-mailpit.mimic.svc.cluster.local:8025.
+	// Empty turns the mailboxes off, and their pages and API say so.
+	MailpitURL string `yaml:"mailpit_url"`
+}
+
+// Enabled says whether the mailboxes are on.
+func (m *Mail) Enabled() bool { return m.MailpitURL != "" }
 
 // Keys are where mimic's own keys are. Each is a source: "file:<path>" or "env:<NAME>".
 type Keys struct {
@@ -77,6 +90,9 @@ type Tenant struct {
 	Profile string `yaml:"profile"`
 	// Domain is the made-up test domain of the identities' e-mail, under .test or .example.
 	Domain string `yaml:"domain"`
+	// MailDomain is the test domain of the identities' mailboxes, under .test or .example; default Domain. Two
+	// tenants may share one only when they share the act-as group, so a mailbox never shows mail to another group.
+	MailDomain string `yaml:"mail_domain"`
 	// ActAs is the sluis group whose holders may use this tenant's identities; default DefaultActAs(Name).
 	ActAs      string     `yaml:"act_as"`
 	Clients    []Client   `yaml:"clients"`
@@ -165,6 +181,11 @@ func (c *Config) Check() error {
 		}
 	}
 	errs = append(errs, c.Sluis.check()...)
+	if c.Mail.Enabled() {
+		if err := checkMailpitURL(c.Mail.MailpitURL); err != nil {
+			bad("mail.mailpit_url: %v", err)
+		}
+	}
 	if len(c.Tenants) == 0 {
 		bad("tenants: at least one")
 	}
@@ -177,6 +198,11 @@ func (c *Config) Check() error {
 			bad("%s: %s is declared twice", at, t.path())
 		}
 		seen[t.path()] = true
+		for j := range c.Tenants[:i] {
+			if o := &c.Tenants[j]; o.MailDomain == t.MailDomain && o.ActAs != t.ActAs {
+				bad("%s.mail_domain: %s is the mail domain of tenants[%d] too, which has another act_as", at, t.MailDomain, j)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -225,6 +251,12 @@ func (t *Tenant) check(at string) []error {
 	}
 	if err := checkTestDomain(t.Domain); err != nil {
 		bad("domain: %v", err)
+	}
+	if t.MailDomain == "" {
+		t.MailDomain = t.Domain
+	}
+	if err := checkTestDomain(t.MailDomain); err != nil {
+		bad("mail_domain: %v", err)
 	}
 	if t.ActAs == "" {
 		t.ActAs = DefaultActAs(t.Name)
@@ -309,6 +341,19 @@ func checkBaseURL(raw string) error {
 	case u.Scheme == "http" && loopback(u.Hostname()):
 	default:
 		return errors.New("https, or http on a loopback address")
+	}
+	return nil
+}
+
+// checkMailpitURL takes the base URL of Mailpit's API: http or https on any host, since Mailpit runs beside mimic in
+// the same installation and is reached over the cluster's own network; no query, fragment, user or trailing slash.
+func checkMailpitURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || strings.HasSuffix(raw, "/") {
+		return errors.New("an absolute URL with no query, fragment, user or trailing slash")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("http or https")
 	}
 	return nil
 }

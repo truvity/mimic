@@ -34,6 +34,7 @@ type Server struct {
 	now     func() time.Time
 	log     *slog.Logger
 	mux     *http.ServeMux
+	mail    *mailpit // nil when the mailboxes are off
 
 	mu    sync.Mutex
 	codes map[string]*grant
@@ -83,6 +84,11 @@ func New(cfg *Config, o Options) (*Server, error) {
 		}
 		s.tenants[t.cfg.path()] = t
 	}
+	if cfg.Mail.Enabled() {
+		s.mail = newMailpit(cfg.Mail.MailpitURL)
+	} else {
+		s.log.Info("mimic: " + mailOff)
+	}
 	s.routes()
 	return s, nil
 }
@@ -115,6 +121,7 @@ func (s *Server) routes() {
 		m.HandleFunc("POST "+p+"/token", t.handleToken)
 		m.HandleFunc("GET "+p+"/userinfo", t.handleUserinfo)
 		m.HandleFunc("POST "+p+"/userinfo", t.handleUserinfo)
+		s.mailRoutes(m, p, t)
 	}
 	s.mux = m
 }

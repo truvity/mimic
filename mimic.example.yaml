@@ -13,10 +13,13 @@ sluis:                                 # the stable sluis, never the instance un
   client_secret: env:MIMIC_SLUIS_CLIENT_SECRET
   algorithms: [ES384]
   require_amr: [hwk]
+mail:                                  # optional; without it the mailboxes are off (ADR 0057)
+  mailpit_url: http://mimic-mailpit.mimic.svc.cluster.local:8025
 tenants:
   - name: example-a
     profile: entra
     domain: example-a.test             # under .test or .example only
+    # mail_domain defaults to domain: the identities' mailboxes are <email>@<mail_domain>
     # act_as defaults to devel:shared:keycloak:example-a:act-as
     clients:
       - id: idp-staff-example-a
