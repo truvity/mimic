@@ -551,3 +551,207 @@ func TestTheMailConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A registration test reads the mail of a new user at an address of its own, which no fixed identity holds, through
+// the catch-all of the tenant's mail domain, and clears it without touching any other address's mail.
+func TestTheCatchAllServesAnAddressOfNoIdentity(t *testing.T) {
+	m, f := startMail(t)
+	issuer := m.Issuer(mimic.ProfileEntra, "example-a")
+	const run = "run-20261130-0042"
+	text := "Someone has created an account with this email address.\n\n" + verifyLink + "\n"
+	id := f.add("no-reply@example-a.test", []string{run + "@example-a.test"}, nil, "Verify email", text, "")
+	id2 := f.add("no-reply@example-a.test", []string{run + "@example-a.test"}, nil, "Again", "again", "")
+	// Mailpit's search finds these for "addressed:run-20261130-0042@example-a.test" too; none is that address's.
+	others := []string{
+		f.add("no-reply@example-a.test", []string{"x" + run + "@example-a.test"}, nil, "longer local part", "x", ""),
+		f.add("no-reply@example-a.test", []string{run + "@example-a.test.example"}, nil, "longer domain", "x", ""),
+		f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, "alice's", "x", ""),
+		f.add(run+"@example-a.test", []string{"bob.builder@example-a.test"}, nil, "from the address", "x", ""),
+	}
+	b := m.HandOff("ci-job-1", []string{actA})
+
+	// The domain in any case; the answer names the address in lower case.
+	for _, addr := range []string{run + "@example-a.test", run + "@Example-A.TEST"} {
+		status, body, _ := call(t, b, http.MethodGet, issuer+"/addresses/"+url.PathEscape(addr)+"/messages")
+		var l apiList
+		if status != http.StatusOK || json.Unmarshal(body, &l) != nil {
+			t.Fatalf("%s: list answered %d: %s", addr, status, body)
+		}
+		got := []string{}
+		for _, msg := range l.Messages {
+			got = append(got, msg.ID)
+		}
+		if l.Mailbox != run+"@example-a.test" || !slices.Equal(got, []string{id2, id}) {
+			t.Fatalf("%s: the mailbox is %q with %v, want %v", addr, l.Mailbox, got, []string{id2, id})
+		}
+	}
+	status, body, _ := call(t, b, http.MethodGet, issuer+"/addresses/"+run+"@example-a.test/messages/"+id)
+	var msg apiMessage
+	if status != http.StatusOK || json.Unmarshal(body, &msg) != nil || msg.Mailbox != run+"@example-a.test" ||
+		!slices.Equal(msg.Links, []string{verifyLink}) {
+		t.Fatalf("read answered %d: %s", status, body)
+	}
+	// Another address's message by its ID, through this address, is not found, and not deleted.
+	for _, other := range append([]string{"latest"}, others...) {
+		if status, _, _ := call(t, b, http.MethodGet, issuer+"/addresses/"+run+"@example-a.test/messages/"+other); status != http.StatusNotFound {
+			t.Fatalf("message %s of another address answered %d", other, status)
+		}
+		if status, _, _ := call(t, b, http.MethodDelete, issuer+"/addresses/"+run+"@example-a.test/messages/"+other); status != http.StatusNotFound {
+			t.Fatalf("message %s of another address: delete answered %d", other, status)
+		}
+	}
+	if status, body, _ := call(t, b, http.MethodDelete, issuer+"/addresses/"+run+"@example-a.test/messages/"+id); status != http.StatusNoContent || f.has(id) {
+		t.Fatalf("delete answered %d: %s", status, body)
+	}
+	status, body, _ = call(t, b, http.MethodDelete, issuer+"/addresses/"+run+"@example-a.test/messages")
+	if status != http.StatusOK || !strings.Contains(string(body), `"deleted":1`) || f.has(id2) || f.purged {
+		t.Fatalf("clear answered %d: %s", status, body)
+	}
+	for _, other := range others {
+		if !f.has(other) {
+			t.Fatalf("clearing the address removed %s, another address's mail", other)
+		}
+	}
+	// Clearing it again, empty, sends Mailpit no delete at all.
+	status, body, _ = call(t, b, http.MethodDelete, issuer+"/addresses/"+run+"@example-a.test/messages")
+	if status != http.StatusOK || !strings.Contains(string(body), `"deleted":0`) || f.purged || f.count() != len(others) {
+		t.Fatalf("clearing an empty address answered %d %s, purged %v", status, body, f.purged)
+	}
+	// A fixed identity's address is an address of the catch-all too, and its mailbox route is unchanged.
+	if l := list(t, b, issuer, "alice"); len(l.Messages) != 1 || l.Messages[0].ID != others[2] {
+		t.Fatalf("alice's mailbox is %+v", l)
+	}
+	if status, body, _ := call(t, b, http.MethodGet, issuer+"/addresses/alice@example-a.test/messages"); status != http.StatusOK ||
+		!strings.Contains(string(body), others[2]) {
+		t.Fatalf("alice's address answered %d: %s", status, body)
+	}
+}
+
+// The catch-all takes an address at the tenant's own mail domain alone: never another tenant's domain, a domain
+// that only starts or ends like it, nor a local part outside the conservative dot-atom.
+func TestTheCatchAllRefusesAnotherDomain(t *testing.T) {
+	m, f := startMail(t)
+	issuerA, issuerB := m.Issuer(mimic.ProfileEntra, "example-a"), m.Issuer(mimic.ProfileGoogle, "example-b")
+	theirs := f.add("no-reply@example-b.test", []string{"run-1@example-b.test"}, nil, "theirs", "b", "")
+	lookalikes := map[string]string{}
+	for _, addr := range []string{"x@example-a.test.evil", "x@sub.example-a.test", "x@example-a.tes", "x@xexample-a.test"} {
+		lookalikes[addr] = f.add("no-reply@example-a.test", []string{addr}, nil, "lookalike", "x", "")
+	}
+	a := m.HandOff("ci-job-a", []string{actA})
+
+	refused := []string{
+		"run-1@example-b.test", // another tenant's mail domain, through this tenant's path
+		"x@example-a.test.evil", "x@sub.example-a.test", "x@example-a.tes", "x@xexample-a.test",
+		"x@example-a.test@example-b.test", "x", "@example-a.test", "x@", "x@@example-a.test",
+		".x@example-a.test", "x.@example-a.test", "x..y@example-a.test", `"x"@example-a.test`, "x y@example-a.test",
+		"x%40example-b.test@example-a.test", "x/y@example-a.test", "x?y@example-a.test", "x#y@example-a.test",
+		"é@example-a.test", strings.Repeat("x", 65) + "@example-a.test",
+	}
+	for _, addr := range refused {
+		for _, method := range []string{http.MethodGet, http.MethodDelete} {
+			u := issuerA + "/addresses/" + url.PathEscape(addr) + "/messages"
+			status, body, _ := call(t, a, method, u)
+			if status != http.StatusNotFound || !strings.Contains(string(body), `"not_found"`) {
+				t.Fatalf("%s %q answered %d: %s", method, addr, status, body)
+			}
+		}
+		if status, _, _ := call(t, a, http.MethodGet, issuerA+"/mail/"+url.PathEscape(addr)); status != http.StatusNotFound && !strings.Contains(addr, "/") {
+			t.Fatalf("the page of %q answered %d", addr, status)
+		}
+	}
+	if !f.has(theirs) || f.count() != 1+len(lookalikes) || f.purged {
+		t.Fatalf("a refused address deleted mail: %d left", f.count())
+	}
+	// The longest local part is taken.
+	if status, body, _ := call(t, a, http.MethodGet, issuerA+"/addresses/"+strings.Repeat("x", 64)+"@example-a.test/messages"); status != http.StatusOK {
+		t.Fatalf("a local part of 64 answered %d: %s", status, body)
+	}
+	// The other tenant's path takes its own address only with its own act-as group.
+	if status, _, _ := call(t, a, http.MethodGet, issuerB+"/addresses/run-1@example-b.test/messages"); status != http.StatusForbidden {
+		t.Fatalf("a session without example-b's act-as answered %d", status)
+	}
+	if status, _, _ := call(t, m.Browser(), http.MethodGet, issuerA+"/addresses/run-1@example-a.test/messages"); status != http.StatusUnauthorized {
+		t.Fatalf("no session answered %d", status)
+	}
+	bs := m.HandOff("ci-job-b", []string{actB})
+	if status, body, _ := call(t, bs, http.MethodGet, issuerB+"/addresses/run-1@example-b.test/messages"); status != http.StatusOK ||
+		!strings.Contains(string(body), theirs) {
+		t.Fatalf("example-b's own address answered %d: %s", status, body)
+	}
+	if status, _, _ := call(t, bs, http.MethodGet, issuerB+"/addresses/x@example-a.test/messages"); status != http.StatusNotFound {
+		t.Fatalf("example-a's domain through example-b answered %d", status)
+	}
+}
+
+// Mailpit's search matches a substring: the catch-all mailbox of alice@ never holds malice@'s mail, and clearing
+// one never deletes the other's.
+func TestTheCatchAllKeepsSubstringAddressesApart(t *testing.T) {
+	m, f := startMail(t)
+	issuer := m.Issuer(mimic.ProfileEntra, "example-a")
+	alice := f.add("no-reply@example-a.test", []string{"run-alice@example-a.test"}, nil, "a", "a", "")
+	malice := f.add("no-reply@example-a.test", []string{"mrun-alice@example-a.test"}, nil, "m", "m", "")
+	b := m.HandOff("ci-job-1", []string{actA})
+	ids := func(addr string) []string {
+		_, body, _ := call(t, b, http.MethodGet, issuer+"/addresses/"+addr+"/messages")
+		var l apiList
+		_ = json.Unmarshal(body, &l)
+		out := []string{}
+		for _, msg := range l.Messages {
+			out = append(out, msg.ID)
+		}
+		return out
+	}
+	if got := ids("run-alice@example-a.test"); !slices.Equal(got, []string{alice}) {
+		t.Fatalf("run-alice sees %v", got)
+	}
+	if got := ids("mrun-alice@example-a.test"); !slices.Equal(got, []string{malice}) {
+		t.Fatalf("mrun-alice sees %v", got)
+	}
+	status, body, _ := call(t, b, http.MethodDelete, issuer+"/addresses/run-alice@example-a.test/messages")
+	if status != http.StatusOK || !strings.Contains(string(body), `"deleted":1`) || f.has(alice) || !f.has(malice) {
+		t.Fatalf("clearing run-alice answered %d %s; malice's mail kept %v", status, body, f.has(malice))
+	}
+}
+
+// The page of an address of the catch-all, with its delete bound to the session and the address.
+func TestTheMailPageOfAnAddress(t *testing.T) {
+	m, f := startMail(t)
+	issuer := m.Issuer(mimic.ProfileEntra, "example-a")
+	addr := "run-7@example-a.test"
+	id := f.add("no-reply@example-a.test", []string{addr}, nil, "<b>hi</b>", "x", "<script>alert(1)</script>")
+	keep := f.add("no-reply@example-a.test", []string{"run-8@example-a.test"}, nil, "keep", "y", "")
+	b := m.HandOff("person-1", []string{actA})
+	status, body, _ := call(t, b, http.MethodGet, issuer+"/mail")
+	if status != http.StatusOK || !strings.Contains(string(body), "Every other address at example-a.test") {
+		t.Fatalf("the mailboxes page answered %d:\n%s", status, body)
+	}
+	status, body, _ = call(t, b, http.MethodGet, issuer+"/mail/"+addr)
+	if status != http.StatusOK || !strings.Contains(string(body), "<h1>"+addr+"</h1>") || !strings.Contains(string(body), "/mail/"+addr+"/"+id) {
+		t.Fatalf("the address page answered %d:\n%s", status, body)
+	}
+	tok := regexp.MustCompile(`name="token" value="([^"]+)"`).FindStringSubmatch(string(body))
+	status, body, _ = call(t, b, http.MethodGet, issuer+"/mail/"+addr+"/"+id)
+	if status != http.StatusOK || strings.Contains(string(body), "<script") || strings.Contains(string(body), "<b>hi") {
+		t.Fatalf("the message page answered %d:\n%s", status, body)
+	}
+	post := func(path string, form url.Values) int {
+		res, err := b.PostForm(issuer+path, form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	// The token of one address does not delete through another address, nor through an identity.
+	for _, p := range []string{"/mail/run-8@example-a.test/delete", "/mail/alice/delete"} {
+		if code := post(p, url.Values{"all": {"1"}, "token": {tok[1]}}); code != http.StatusForbidden || !f.has(keep) {
+			t.Fatalf("%s with another mailbox's token answered %d", p, code)
+		}
+	}
+	if code := post("/mail/x@example-b.test/delete", url.Values{"all": {"1"}, "token": {tok[1]}}); code != http.StatusNotFound {
+		t.Fatalf("another tenant's domain answered %d", code)
+	}
+	if code := post("/mail/"+addr+"/delete", url.Values{"all": {"1"}, "token": {tok[1]}}); code != http.StatusOK || f.has(id) || !f.has(keep) || f.purged {
+		t.Fatalf("delete all answered %d", code)
+	}
+}

@@ -7,31 +7,88 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
 // The virtual mailboxes (ADR 0057, "Virtual mailboxes"). Each fixed identity of a tenant has one mailbox,
 // <its e-mail local part>@<the tenant's mail domain>: the same local part as the identity's `email` claim, so the mail
-// that a realm sends to a brokered identity lands in that identity's mailbox. mimic reads the mail from Mailpit
-// (mailpit.go) and serves it under the tenant's issuer path, to a session that holds the tenant's act-as group, as
-// the authorization endpoint does:
+// that a realm sends to a brokered identity lands in that identity's mailbox. Every other address at the tenant's mail
+// domain has a mailbox too, the catch-all: a test that registers a new user at a realm, under an address of its own
+// such as <run-id>@<mail domain>, reads that user's mail there. mimic reads the mail from Mailpit (mailpit.go) and
+// serves it under the tenant's issuer path, to a session that holds the tenant's act-as group, as the authorization
+// endpoint does:
 //
 //	GET    <issuer>/mailboxes/{identity}/messages        the messages, newest first (JSON)
 //	DELETE <issuer>/mailboxes/{identity}/messages        clears the mailbox
 //	GET    <issuer>/mailboxes/{identity}/messages/{id}   one message: headers, text, HTML and links (JSON)
 //	DELETE <issuer>/mailboxes/{identity}/messages/{id}   deletes it
+//	GET    <issuer>/addresses/{address}/messages         the same four for any address at the tenant's mail domain
+//	DELETE <issuer>/addresses/{address}/messages
+//	GET    <issuer>/addresses/{address}/messages/{id}
+//	DELETE <issuer>/addresses/{address}/messages/{id}
 //	GET    <issuer>/mail                                 the page of the tenant's mailboxes
-//	GET    <issuer>/mail/{identity}                      the page of one mailbox
-//	GET    <issuer>/mail/{identity}/{id}                 the page of one message
-//	POST   <issuer>/mail/{identity}/delete               the page's delete or clear, with the session's token
+//	GET    <issuer>/mail/{mailbox}                       the page of one mailbox: an identity, or an address
+//	GET    <issuer>/mail/{mailbox}/{id}                  the page of one message
+//	POST   <issuer>/mail/{mailbox}/delete                the page's delete or clear, with the session's token
+//
+// A username never holds an '@', so a page's {mailbox} is an address when it holds one and an identity when not.
 //
 // A tenant never sees another's mail: the tenant comes from the path, the session must hold its act-as group, the
-// identity must be the tenant's own, and a message is shown or deleted only when its To, Cc or Bcc holds the
-// mailbox's exact address. Each read, delete and refusal is logged with the real subject, as a code is.
+// identity must be the tenant's own or the address must be at the tenant's own mail domain, and a message is shown or
+// deleted only when its To, Cc or Bcc holds the mailbox's exact address. Each read, delete and refusal is logged with
+// the real subject, as a code is.
 
 // mailboxOf is the address of an identity's mailbox.
 func (t *tenant) mailboxOf(id *Identity) string { return id.Email + "@" + t.cfg.MailDomain }
+
+// mailbox is one mailbox of a tenant: a fixed identity's, or the catch-all mailbox of one address.
+type mailbox struct {
+	address  string    // the mailbox's address, its domain the tenant's mail domain
+	identity *Identity // the fixed identity, or nil for an address of the catch-all
+	key      string    // its name in a page's path: the identity's username, or the address
+}
+
+func (t *tenant) identityMailbox(id *Identity) mailbox {
+	return mailbox{address: t.mailboxOf(id), identity: id, key: id.Username}
+}
+
+// The local part of a catch-all address: a conservative subset of RFC 5321's dot-atom (section 4.1.2), letters,
+// digits, '_', '+' and '-' in atoms joined by single dots, at most 64 bytes (section 4.5.3.1.1). It leaves out the
+// atom characters that mean something in a URL path or in Mailpit's search ('/', '?', '%', '#', quotes and more).
+var localPartRE = regexp.MustCompile(`^[A-Za-z0-9_+-]+(\.[A-Za-z0-9_+-]+)*$`)
+
+const mailLocalPart = 64
+
+// addressMailbox takes an address of the catch-all: <local part>@<the tenant's mail domain>, the domain exactly the
+// tenant's, ignoring case, so neither a subdomain nor a longer name of it. The address comes back in lower case.
+func (t *tenant) addressMailbox(raw string) (mailbox, bool) {
+	local, domain, ok := strings.Cut(raw, "@")
+	if !ok || len(local) > mailLocalPart || !localPartRE.MatchString(local) || !strings.EqualFold(domain, t.cfg.MailDomain) {
+		return mailbox{}, false
+	}
+	a := strings.ToLower(local) + "@" + t.cfg.MailDomain
+	return mailbox{address: a, key: a}, true
+}
+
+// mailboxNamed resolves a page's {mailbox}: an address when it holds an '@', which no username does, else an identity.
+func (t *tenant) mailboxNamed(name string) (mailbox, bool) {
+	if strings.Contains(name, "@") {
+		return t.addressMailbox(name)
+	}
+	if id := t.identity(name); id != nil {
+		return t.identityMailbox(id), true
+	}
+	return mailbox{}, false
+}
+
+// refuseAddress logs a refused catch-all address, cut and cleaned, as it is whatever the caller sent.
+func (t *tenant) refuseAddress(ses *session, raw string) {
+	t.s.log.Info("mimic: refused, not an address at this tenant's mail domain", "tenant", t.cfg.path(),
+		"address", clean(raw, 320, false), "mail_domain", t.cfg.MailDomain, "sluis_sub", ses.Sub, "via", ses.Via)
+}
 
 // mailMessage is a message as mimic's API answers it.
 type mailMessage struct {
@@ -99,14 +156,16 @@ func timestamp(s string) string {
 }
 
 func (s *Server) mailRoutes(m *http.ServeMux, p string, t *tenant) {
-	m.HandleFunc("GET "+p+"/mailboxes/{identity}/messages", t.apiList)
-	m.HandleFunc("DELETE "+p+"/mailboxes/{identity}/messages", t.apiClear)
-	m.HandleFunc("GET "+p+"/mailboxes/{identity}/messages/{id}", t.apiRead)
-	m.HandleFunc("DELETE "+p+"/mailboxes/{identity}/messages/{id}", t.apiDelete)
+	for _, base := range []string{p + "/mailboxes/{identity}", p + "/addresses/{address}"} {
+		m.HandleFunc("GET "+base+"/messages", t.apiList)
+		m.HandleFunc("DELETE "+base+"/messages", t.apiClear)
+		m.HandleFunc("GET "+base+"/messages/{id}", t.apiRead)
+		m.HandleFunc("DELETE "+base+"/messages/{id}", t.apiDelete)
+	}
 	m.HandleFunc("GET "+p+"/mail", t.pageMailboxes)
-	m.HandleFunc("GET "+p+"/mail/{identity}", t.pageMailbox)
-	m.HandleFunc("GET "+p+"/mail/{identity}/{id}", t.pageMessage)
-	m.HandleFunc("POST "+p+"/mail/{identity}/delete", t.pageDelete)
+	m.HandleFunc("GET "+p+"/mail/{mailbox}", t.pageMailbox)
+	m.HandleFunc("GET "+p+"/mail/{mailbox}/{id}", t.pageMessage)
+	m.HandleFunc("POST "+p+"/mail/{mailbox}/delete", t.pageDelete)
 }
 
 const mailOff = "the mailboxes are off: the environment variable " + MailpitURLEnv + " is not set"
@@ -117,28 +176,38 @@ func mailError(w http.ResponseWriter, status int, code, description string) {
 }
 
 // apiAccess checks an API request: the mailboxes are on, there is a session, it holds the tenant's act-as group,
-// and the path names an identity of the tenant. It answers the request itself when one fails.
-func (t *tenant) apiAccess(w http.ResponseWriter, r *http.Request) (*session, *Identity, bool) {
+// and the path names an identity of the tenant, or an address at the tenant's mail domain. It answers the request
+// itself when one fails.
+func (t *tenant) apiAccess(w http.ResponseWriter, r *http.Request) (*session, mailbox, bool) {
 	if t.s.mail == nil {
 		mailError(w, http.StatusNotImplemented, "mail_off", mailOff)
-		return nil, nil, false
+		return nil, mailbox{}, false
 	}
 	ses := t.s.sessionOf(r)
 	if ses == nil {
 		mailError(w, http.StatusUnauthorized, "no_session", "no session at mimic: sign in, or hand over a token at POST /session")
-		return nil, nil, false
+		return nil, mailbox{}, false
 	}
 	if !slices.Contains(ses.Groups, t.cfg.ActAs) {
 		t.s.log.Info("mimic: refused, the subject may not read this tenant's mail", "tenant", t.cfg.path(), "sluis_sub", ses.Sub, "via", ses.Via)
 		mailError(w, http.StatusForbidden, "access_denied", "the subject may not act as an identity of this tenant")
-		return nil, nil, false
+		return nil, mailbox{}, false
+	}
+	if raw := r.PathValue("address"); raw != "" {
+		b, ok := t.addressMailbox(raw)
+		if !ok {
+			t.refuseAddress(ses, raw)
+			mailError(w, http.StatusNotFound, "not_found", "not an address at this tenant's mail domain")
+			return nil, mailbox{}, false
+		}
+		return ses, b, true
 	}
 	id := t.identity(r.PathValue("identity"))
 	if id == nil {
 		mailError(w, http.StatusNotFound, "not_found", "no such identity in this tenant")
-		return nil, nil, false
+		return nil, mailbox{}, false
 	}
-	return ses, id, true
+	return ses, t.identityMailbox(id), true
 }
 
 // sinkFailed answers a request that Mailpit could not serve.
@@ -159,18 +228,23 @@ func (t *tenant) sinkFailed(w http.ResponseWriter, err error, page bool) {
 	}
 }
 
-func (t *tenant) auditMail(event string, ses *session, id *Identity, args ...any) {
-	t.s.log.Info("mimic: "+event, append([]any{"tenant", t.cfg.path(), "identity", id.Username, "mailbox", t.mailboxOf(id),
-		"sluis_sub", ses.Sub, "via", ses.Via}, args...)...)
+// auditMail logs a list, read, delete or clear of a mailbox: the tenant, the identity (none for the catch-all), the
+// mailbox's address and the real subject.
+func (t *tenant) auditMail(event string, ses *session, b mailbox, args ...any) {
+	identity := ""
+	if b.identity != nil {
+		identity = b.identity.Username
+	}
+	t.s.log.Info("mimic: "+event, append([]any{"tenant", t.cfg.path(), "identity", identity, "mailbox", b.address,
+		"catch_all", b.identity == nil, "sluis_sub", ses.Sub, "via", ses.Via}, args...)...)
 }
 
 func (t *tenant) apiList(w http.ResponseWriter, r *http.Request) {
-	ses, id, ok := t.apiAccess(w, r)
+	ses, b, ok := t.apiAccess(w, r)
 	if !ok {
 		return
 	}
-	box := t.mailboxOf(id)
-	list, err := t.s.mail.mailbox(r.Context(), box, mailPage, mailScan)
+	list, err := t.s.mail.mailbox(r.Context(), b.address, mailPage, mailScan)
 	if err != nil {
 		t.sinkFailed(w, err, false)
 		return
@@ -179,31 +253,30 @@ func (t *tenant) apiList(w http.ResponseWriter, r *http.Request) {
 	for _, m := range list {
 		out = append(out, summaryOf(m))
 	}
-	t.auditMail("mailbox listed", ses, id, "messages", len(out))
-	writeJSON(w, http.StatusOK, map[string]any{"mailbox": box, "messages": out})
+	t.auditMail("mailbox listed", ses, b, "messages", len(out))
+	writeJSON(w, http.StatusOK, map[string]any{"mailbox": b.address, "messages": out})
 }
 
 func (t *tenant) apiRead(w http.ResponseWriter, r *http.Request) {
-	ses, id, ok := t.apiAccess(w, r)
+	ses, b, ok := t.apiAccess(w, r)
 	if !ok {
 		return
 	}
-	box := t.mailboxOf(id)
-	m, err := t.s.mail.message(r.Context(), box, r.PathValue("id"))
+	m, err := t.s.mail.message(r.Context(), b.address, r.PathValue("id"))
 	if err != nil {
 		t.sinkFailed(w, err, false)
 		return
 	}
-	t.auditMail("mail read", ses, id, "message", m.ID)
-	writeJSON(w, http.StatusOK, messageOf(box, m))
+	t.auditMail("mail read", ses, b, "message", m.ID)
+	writeJSON(w, http.StatusOK, messageOf(b.address, m))
 }
 
 func (t *tenant) apiDelete(w http.ResponseWriter, r *http.Request) {
-	ses, id, ok := t.apiAccess(w, r)
+	ses, b, ok := t.apiAccess(w, r)
 	if !ok {
 		return
 	}
-	if err := t.deleteOne(r, ses, id, r.PathValue("id")); err != nil {
+	if err := t.deleteOne(r, ses, b, r.PathValue("id")); err != nil {
 		t.sinkFailed(w, err, false)
 		return
 	}
@@ -211,34 +284,34 @@ func (t *tenant) apiDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (t *tenant) apiClear(w http.ResponseWriter, r *http.Request) {
-	ses, id, ok := t.apiAccess(w, r)
+	ses, b, ok := t.apiAccess(w, r)
 	if !ok {
 		return
 	}
-	n, err := t.clear(r, ses, id)
+	n, err := t.clear(r, ses, b)
 	if err != nil {
 		t.sinkFailed(w, err, false)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mailbox": t.mailboxOf(id), "deleted": n})
+	writeJSON(w, http.StatusOK, map[string]any{"mailbox": b.address, "deleted": n})
 }
 
 // deleteOne deletes a message of the mailbox, after checking that it is the mailbox's.
-func (t *tenant) deleteOne(r *http.Request, ses *session, id *Identity, msgID string) error {
-	m, err := t.s.mail.message(r.Context(), t.mailboxOf(id), msgID)
+func (t *tenant) deleteOne(r *http.Request, ses *session, b mailbox, msgID string) error {
+	m, err := t.s.mail.message(r.Context(), b.address, msgID)
 	if err != nil {
 		return err
 	}
 	if err := t.s.mail.remove(r.Context(), []string{m.ID}); err != nil {
 		return err
 	}
-	t.auditMail("mail deleted", ses, id, "message", m.ID)
+	t.auditMail("mail deleted", ses, b, "message", m.ID)
 	return nil
 }
 
 // clear deletes every message of the mailbox that a search finds, up to mailScan.
-func (t *tenant) clear(r *http.Request, ses *session, id *Identity) (int, error) {
-	list, err := t.s.mail.mailbox(r.Context(), t.mailboxOf(id), mailScan, mailScan)
+func (t *tenant) clear(r *http.Request, ses *session, b mailbox) (int, error) {
+	list, err := t.s.mail.mailbox(r.Context(), b.address, mailScan, mailScan)
 	if err != nil {
 		return 0, err
 	}
@@ -251,7 +324,7 @@ func (t *tenant) clear(r *http.Request, ses *session, id *Identity) (int, error)
 			return 0, err
 		}
 	}
-	t.auditMail("mailbox cleared", ses, id, "messages", len(ids))
+	t.auditMail("mailbox cleared", ses, b, "messages", len(ids))
 	return len(ids), nil
 }
 
@@ -281,6 +354,7 @@ var (
 <li><a href="{{.Href}}">{{.Name}} ({{.Address}})</a></li>
 {{- end}}
 </ul>
+<p>Every other address at {{.Domain}} has a mailbox too: open {{.Self}}/&lt;address&gt;.</p>
 ` + mailPageFoot))
 
 	mailboxPage = template.Must(template.New("mailbox").Parse(mailPageHead + `<h1>{{.Address}}</h1>
@@ -332,9 +406,10 @@ var (
 ` + mailPageFoot))
 )
 
-// mailToken is the token of a mailbox page's forms for one session cookie, one tenant and one identity.
-func (k *keys) mailToken(sessionCookie, tenant, identity string) string {
-	return base64.RawURLEncoding.EncodeToString(mac(k.mail, "mail", sessionCookie, tenant, identity))
+// mailToken is the token of a mailbox page's forms for one session cookie, one tenant and one mailbox: an identity's
+// username, or an address of the catch-all.
+func (k *keys) mailToken(sessionCookie, tenant, mailbox string) string {
+	return base64.RawURLEncoding.EncodeToString(mac(k.mail, "mail", sessionCookie, tenant, mailbox))
 }
 
 func pageHeaders(w http.ResponseWriter) {
@@ -346,11 +421,11 @@ func pageHeaders(w http.ResponseWriter) {
 }
 
 // pageAccess checks a page request as apiAccess does an API request. With no session, a GET goes to the sign-in at
-// the stable sluis and comes back. identity is false for the page of all mailboxes.
-func (t *tenant) pageAccess(w http.ResponseWriter, r *http.Request, identity bool) (*session, *Identity, bool) {
+// the stable sluis and comes back. one is false for the page of all mailboxes.
+func (t *tenant) pageAccess(w http.ResponseWriter, r *http.Request, one bool) (*session, mailbox, bool) {
 	if t.s.mail == nil {
 		http.Error(w, mailOff, http.StatusNotImplemented)
-		return nil, nil, false
+		return nil, mailbox{}, false
 	}
 	ses := t.s.sessionOf(r)
 	if ses == nil {
@@ -359,22 +434,28 @@ func (t *tenant) pageAccess(w http.ResponseWriter, r *http.Request, identity boo
 		} else {
 			http.Error(w, "no session at mimic", http.StatusForbidden)
 		}
-		return nil, nil, false
+		return nil, mailbox{}, false
 	}
 	if !slices.Contains(ses.Groups, t.cfg.ActAs) {
 		t.s.log.Info("mimic: refused, the subject may not read this tenant's mail", "tenant", t.cfg.path(), "sluis_sub", ses.Sub, "via", ses.Via)
 		http.Error(w, "you may not act as an identity of this tenant", http.StatusForbidden)
-		return nil, nil, false
+		return nil, mailbox{}, false
 	}
-	if !identity {
-		return ses, nil, true
+	if !one {
+		return ses, mailbox{}, true
 	}
-	id := t.identity(r.PathValue("identity"))
-	if id == nil {
-		http.Error(w, "no such identity in this tenant", http.StatusNotFound)
-		return nil, nil, false
+	name := r.PathValue("mailbox")
+	b, ok := t.mailboxNamed(name)
+	if !ok {
+		if strings.Contains(name, "@") {
+			t.refuseAddress(ses, name)
+			http.Error(w, "not an address at this tenant's mail domain", http.StatusNotFound)
+		} else {
+			http.Error(w, "no such identity in this tenant", http.StatusNotFound)
+		}
+		return nil, mailbox{}, false
 	}
-	return ses, id, true
+	return ses, b, true
 }
 
 func (t *tenant) pageMailboxes(w http.ResponseWriter, r *http.Request) {
@@ -383,9 +464,9 @@ func (t *tenant) pageMailboxes(w http.ResponseWriter, r *http.Request) {
 	}
 	type box struct{ Href, Name, Address string }
 	data := struct {
-		Title, Issuer string
-		Boxes         []box
-	}{Title: "mailboxes", Issuer: t.issuer}
+		Title, Issuer, Domain, Self string
+		Boxes                       []box
+	}{Title: "mailboxes", Issuer: t.issuer, Domain: t.cfg.MailDomain, Self: t.cfg.path() + "/mail"}
 	for i := range t.cfg.Identities {
 		id := &t.cfg.Identities[i]
 		data.Boxes = append(data.Boxes, box{Href: t.cfg.path() + "/mail/" + url.PathEscape(id.Username), Name: id.Name, Address: t.mailboxOf(id)})
@@ -395,54 +476,52 @@ func (t *tenant) pageMailboxes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (t *tenant) pageMailbox(w http.ResponseWriter, r *http.Request) {
-	ses, id, ok := t.pageAccess(w, r, true)
+	ses, b, ok := t.pageAccess(w, r, true)
 	if !ok {
 		return
 	}
-	box := t.mailboxOf(id)
-	list, err := t.s.mail.mailbox(r.Context(), box, mailPage, mailScan)
+	list, err := t.s.mail.mailbox(r.Context(), b.address, mailPage, mailScan)
 	if err != nil {
 		t.sinkFailed(w, err, true)
 		return
 	}
 	c, _ := r.Cookie(SessionCookie)
-	self := t.cfg.path() + "/mail/" + url.PathEscape(id.Username)
+	self := t.cfg.path() + "/mail/" + url.PathEscape(b.key)
 	data := struct {
 		Title, Address, Back, Self, Delete, Token string
 		Messages                                  []mailSummary
 	}{
-		Title: box, Address: box, Back: t.cfg.path() + "/mail", Self: self, Delete: self + "/delete",
-		Token: t.s.keys.mailToken(c.Value, t.cfg.path(), id.Username),
+		Title: b.address, Address: b.address, Back: t.cfg.path() + "/mail", Self: self, Delete: self + "/delete",
+		Token: t.s.keys.mailToken(c.Value, t.cfg.path(), b.key),
 	}
 	for _, m := range list {
 		data.Messages = append(data.Messages, summaryOf(m))
 	}
-	t.auditMail("mailbox listed", ses, id, "messages", len(list))
+	t.auditMail("mailbox listed", ses, b, "messages", len(list))
 	pageHeaders(w)
 	_ = mailboxPage.Execute(w, data)
 }
 
 func (t *tenant) pageMessage(w http.ResponseWriter, r *http.Request) {
-	ses, id, ok := t.pageAccess(w, r, true)
+	ses, b, ok := t.pageAccess(w, r, true)
 	if !ok {
 		return
 	}
-	box := t.mailboxOf(id)
-	m, err := t.s.mail.message(r.Context(), box, r.PathValue("id"))
+	m, err := t.s.mail.message(r.Context(), b.address, r.PathValue("id"))
 	if err != nil {
 		t.sinkFailed(w, err, true)
 		return
 	}
 	c, _ := r.Cookie(SessionCookie)
-	back := t.cfg.path() + "/mail/" + url.PathEscape(id.Username)
+	back := t.cfg.path() + "/mail/" + url.PathEscape(b.key)
 	data := struct {
 		Title, Back, Delete, Token string
 		M                          mailMessage
 	}{
-		Title: "message", Back: back, Delete: back + "/delete", Token: t.s.keys.mailToken(c.Value, t.cfg.path(), id.Username),
-		M: messageOf(box, m),
+		Title: "message", Back: back, Delete: back + "/delete", Token: t.s.keys.mailToken(c.Value, t.cfg.path(), b.key),
+		M: messageOf(b.address, m),
 	}
-	t.auditMail("mail read", ses, id, "message", m.ID)
+	t.auditMail("mail read", ses, b, "message", m.ID)
 	pageHeaders(w)
 	_ = messagePage.Execute(w, data)
 }
@@ -455,13 +534,13 @@ func (t *tenant) pageDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the form does not parse", http.StatusBadRequest)
 		return
 	}
-	ses, id, ok := t.pageAccess(w, r, true)
+	ses, b, ok := t.pageAccess(w, r, true)
 	if !ok {
 		return
 	}
 	c, _ := r.Cookie(SessionCookie)
 	got, err := base64.RawURLEncoding.DecodeString(r.PostForm.Get("token"))
-	want, _ := base64.RawURLEncoding.DecodeString(t.s.keys.mailToken(c.Value, t.cfg.path(), id.Username))
+	want, _ := base64.RawURLEncoding.DecodeString(t.s.keys.mailToken(c.Value, t.cfg.path(), b.key))
 	if err != nil || !hmac.Equal(got, want) {
 		t.s.log.Info("mimic: refused, a mail delete without this session's token", "tenant", t.cfg.path(), "sluis_sub", ses.Sub)
 		http.Error(w, "token: the form does not belong to this session; open the mailbox again", http.StatusForbidden)
@@ -469,9 +548,9 @@ func (t *tenant) pageDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	switch msgID := r.PostForm.Get("id"); {
 	case r.PostForm.Get("all") == "1":
-		_, err = t.clear(r, ses, id)
+		_, err = t.clear(r, ses, b)
 	case msgID != "":
-		err = t.deleteOne(r, ses, id, msgID)
+		err = t.deleteOne(r, ses, b, msgID)
 	default:
 		http.Error(w, "id or all: required", http.StatusBadRequest)
 		return
@@ -480,5 +559,5 @@ func (t *tenant) pageDelete(w http.ResponseWriter, r *http.Request) {
 		t.sinkFailed(w, err, true)
 		return
 	}
-	http.Redirect(w, r, t.cfg.path()+"/mail/"+url.PathEscape(id.Username), http.StatusSeeOther)
+	http.Redirect(w, r, t.cfg.path()+"/mail/"+url.PathEscape(b.key), http.StatusSeeOther)
 }
