@@ -1,0 +1,9 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>truvity/ci-workflows"
+  ],
+  "baseBranches": ["master"],
+  "osvVulnerabilityAlerts": true,
+  "postUpdateOptions": ["gomodTidy"]
+}

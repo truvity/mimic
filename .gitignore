@@ -1,0 +1,8 @@
+# Build output and local environment
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+.direnv/
+.devbox/

@@ -1,10 +1,10 @@
-// Command sluis-mimic is mimic, the test identity provider of development (ADR 0054): it stands in for a company's
+// Command mimic is the test identity provider of development (ADR 0054): it stands in for a company's
 // Google Workspace or Entra ID tenant and signs people and CI jobs in through the stable sluis. It is a test tool,
 // never part of a product executable, and it refuses to start unless its config says `environment: devel`.
 //
-//	sluis-mimic serve -config mimic.yaml
-//	sluis-mimic check -config mimic.yaml
-//	sluis-mimic version
+//	mimic serve -config mimic.yaml
+//	mimic check -config mimic.yaml
+//	mimic version
 //
 // The exit codes are 0 done, 1 failed and 2 usage.
 package main
@@ -22,8 +22,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/truvity/sluis/v2/kits/go/version"
-	"github.com/truvity/sluis/v2/tools/mimic"
+	"github.com/truvity/mimic"
+	"github.com/truvity/mimic/internal/version"
 )
 
 func main() {
@@ -32,11 +32,11 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: sluis-mimic serve|check|version [-config file]")
+		fmt.Fprintln(os.Stderr, "usage: mimic serve|check|version [-config file]")
 		return 2
 	}
 	cmd := args[0]
-	fs := flag.NewFlagSet("sluis-mimic "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet("mimic "+cmd, flag.ContinueOnError)
 	config := fs.String("config", "", "the config file")
 	listen := fs.String("listen", "", "the address to listen on; overrides the config's listen")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
@@ -45,36 +45,36 @@ func run(args []string) int {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	switch cmd {
 	case "version":
-		fmt.Println("sluis-mimic", version.Version)
+		fmt.Println("mimic", version.Version)
 		return 0
 	case "check", "serve":
 	default:
-		fmt.Fprintln(os.Stderr, "usage: sluis-mimic serve|check|version [-config file]")
+		fmt.Fprintln(os.Stderr, "usage: mimic serve|check|version [-config file]")
 		return 2
 	}
 	if *config == "" {
-		fmt.Fprintln(os.Stderr, "sluis-mimic: -config is required")
+		fmt.Fprintln(os.Stderr, "mimic: -config is required")
 		return 2
 	}
 	cfg, err := mimic.LoadConfig(*config)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sluis-mimic:", err)
+		fmt.Fprintln(os.Stderr, "mimic:", err)
 		return 1
 	}
 	srv, err := mimic.New(cfg, mimic.Options{Logger: log})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sluis-mimic:", err)
+		fmt.Fprintln(os.Stderr, "mimic:", err)
 		return 1
 	}
 	if cmd == "check" {
-		fmt.Println("sluis-mimic: the config is good")
+		fmt.Println("mimic: the config is good")
 		return 0
 	}
 	if *listen != "" {
 		cfg.Listen = *listen
 	}
 	if err := serve(cfg.Listen, srv, log); err != nil {
-		fmt.Fprintln(os.Stderr, "sluis-mimic:", err)
+		fmt.Fprintln(os.Stderr, "mimic:", err)
 		return 1
 	}
 	return 0
@@ -90,7 +90,7 @@ func serve(addr string, h http.Handler, log *slog.Logger) error {
 	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- hs.Serve(ln) }()
-	log.Info("sluis-mimic: serving", "listen", ln.Addr().String())
+	log.Info("mimic: serving", "listen", ln.Addr().String())
 	select {
 	case err := <-done:
 		return err

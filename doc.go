@@ -11,5 +11,5 @@
 // the installation's Mailpit (ADR 0057, mail.go).
 //
 // It runs on development only: New refuses a config whose environment is not "devel". It is a test tool, never part
-// of a product executable. The executable is cmd/sluis-mimic, and mimictest starts one in a test.
+// of a product executable. The executable is cmd/mimic, and mimictest starts one in a test.
 package mimic
