@@ -380,7 +380,7 @@ func cborHead(major byte, n uint64) []byte {
 	case n < 1<<16:
 		return binary.BigEndian.AppendUint16([]byte{major<<5 | 25}, uint16(n))
 	default:
-		return binary.BigEndian.AppendUint32([]byte{major<<5 | 26}, uint32(n))
+		return binary.BigEndian.AppendUint32([]byte{major<<5 | 26}, uint32(n)) //nolint:gosec // mimic writes no CBOR item of 4 GiB or more
 	}
 }
 
@@ -472,7 +472,7 @@ func (s *Server) makeCredential(p *plug, fail, origin, host string, raw json.Raw
 	c := &credential{ID: id, RPID: rpID, UserHandle: user, UserName: cut(o.User.Name, 255), Created: s.now(), Public: point, sealed: sealed}
 
 	attested := append([]byte{}, passkeyAAGUID...)
-	attested = binary.BigEndian.AppendUint16(attested, uint16(len(id)))
+	attested = binary.BigEndian.AppendUint16(attested, uint16(len(id))) //nolint:gosec // a credential id is 32 bytes
 	attested = append(attested, id...)
 	attested = append(attested, coseKey(point)...)
 	hashed := rpID
@@ -620,7 +620,7 @@ func (s *Server) handlePKHosts(w http.ResponseWriter, _ *http.Request) {
 	}
 	out := make([]host, 0, len(s.pk.cfg.Hosts))
 	for _, h := range s.pk.cfg.Hosts {
-		out = append(out, host{h.Host, h.Paths})
+		out = append(out, host(h))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
 }
