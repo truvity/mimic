@@ -46,6 +46,24 @@ type Config struct {
 	// mailboxes on beside a config file that an older mimic reads too.
 	Mail    Mail     `yaml:"-"`
 	Tenants []Tenant `yaml:"tenants"`
+	// Passkeys turns on the virtual passkey keychains (ADR 0057, "Virtual passkey keychains"); they are off when the
+	// key is absent.
+	Passkeys *Passkeys `yaml:"passkeys"`
+}
+
+// Passkeys is where mimic answers WebAuthn requests with the passkeys of its keychains.
+type Passkeys struct {
+	// Hosts is the allow-list: the exact hosts mimic signs for, each the relying party id of its own pages. Never a
+	// wildcard, never a parent domain.
+	Hosts []PasskeyHost `yaml:"hosts"`
+}
+
+// PasskeyHost is one entry of the allow-list. A host with no Paths is allowed whole, as a `-test` host or localhost
+// is (ADR 0057). A host with Paths is allowed only for pages under one of them, such as /realms/<realm>/: a primary
+// host of development whose listed realms are the only ones there that keep passkeys (the amendment of ADR 0057).
+type PasskeyHost struct {
+	Host  string   `yaml:"host"`
+	Paths []string `yaml:"paths"`
 }
 
 // Mail is where mimic reads the mail that its tenants' test domains receive: the HTTP API of the Mailpit that is the
@@ -210,7 +228,60 @@ func (c *Config) Check() error {
 			}
 		}
 	}
+	if c.Passkeys != nil {
+		errs = append(errs, c.Passkeys.check()...)
+	}
 	return errors.Join(errs...)
+}
+
+var passkeyPathRE = regexp.MustCompile(`^/([A-Za-z0-9._~-]+/)+$`)
+
+func (p *Passkeys) check() []error {
+	var errs []error
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	if len(p.Hosts) == 0 {
+		bad("passkeys.hosts: at least one")
+	}
+	seen := map[string]bool{}
+	for i, h := range p.Hosts {
+		at := fmt.Sprintf("passkeys.hosts[%d]", i)
+		if err := checkPasskeyHost(h.Host); err != nil {
+			bad("%s.host: %v", at, err)
+		}
+		if seen[h.Host] {
+			bad("%s.host: %q is listed twice", at, h.Host)
+		}
+		seen[h.Host] = true
+		paths := map[string]bool{}
+		for _, x := range h.Paths {
+			if !passkeyPathRE.MatchString(x) || strings.Contains(x, "/../") || strings.Contains(x, "/./") || paths[x] {
+				bad("%s.paths: %q is not a path that starts and ends with /, once", at, x)
+			}
+			paths[x] = true
+		}
+	}
+	return errs
+}
+
+// checkPasskeyHost takes localhost or an exact lower-case host name of two labels or more: no scheme, port, wildcard
+// or IP address, since a relying party id is a host name.
+func checkPasskeyHost(h string) error {
+	if h == "localhost" {
+		return nil
+	}
+	if net.ParseIP(h) != nil {
+		return fmt.Errorf("%q is an IP address, which cannot be a relying party id", h)
+	}
+	labels := strings.Split(h, ".")
+	if len(labels) < 2 {
+		return fmt.Errorf("%q is not a host name of two labels or more", h)
+	}
+	for _, l := range labels {
+		if !labelRE.MatchString(l) {
+			return fmt.Errorf("%q is not an exact lower-case host name (no wildcard, scheme or port)", h)
+		}
+	}
+	return nil
 }
 
 func (s *Sluis) check() []error {

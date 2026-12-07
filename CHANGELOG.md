@@ -5,6 +5,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- **Virtual passkey keychains** (sluis ADR 0057, step 1, and the draft amendment that allows a primary host of development
+  under listed paths). The new config key `passkeys.hosts` turns them on. With them come:
+  - the API: `/passkeys/hosts`, `/passkeys/create`, `/passkeys/get`, `/passkeys/plug`, `/passkeys/settings`, and
+    `/<profile>/<tenant>/passkeys/{identity}[/plug|/{credential}]`;
+  - the page `/passkeys`;
+  - the Chrome extension in `extension/`, the connector.
+
+  The keychains are kept in memory; a durable store follows. Not breaking: without `passkeys` mimic is as before, and
+  the new routes answer `501 passkeys_off`.
+
 ### Moved from sluis
 
 - **mimic is its own repository.** It moved from `tools/mimic` of [sluis](https://github.com/truvity/sluis) at commit

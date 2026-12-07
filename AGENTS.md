@@ -20,7 +20,7 @@ Some files are a contract with the deployment that runs mimic: its chart, secret
 - The environment: `MIMIC_MAILPIT_URL`, and the `env:` and `file:` secret sources.
 - The commands and flags: `cmd/mimic/main.go` (`serve`, `check`, `version`, `-config`, `-listen`).
 - The image: `.github/workflows/image.yaml` (the name `ghcr.io/truvity/mimic`, the tags `master-<commit>` and `X.Y.Z`) and `deploy/image/Dockerfile` (entrypoint `/usr/bin/mimic`, default command, user).
-- The HTTP API that tests use: `POST /session`, `/login`, `/callback`, `/logout`, `/healthz`; under each issuer `/<profile>/<tenant>`: discovery, `/jwks`, `/authorize`, `/authorize/choose`, `/token`, `/userinfo`, `/mailboxes/...`, `/addresses/...` and `/mail/...` (`server.go`, `mail.go`).
+- The HTTP API that tests use: `POST /session`, `/login`, `/callback`, `/logout`, `/healthz`; under each issuer `/<profile>/<tenant>`: discovery, `/jwks`, `/authorize`, `/authorize/choose`, `/token`, `/userinfo`, `/mailboxes/...`, `/addresses/...`, `/mail/...` and `/passkeys/...`; `/passkeys/...` at the root (`server.go`, `mail.go`, `passkey.go`, `passkey_page.go`). The extension in `extension/` is a client of the root ones.
 - The tokens: the claims and the `sub` derivation (`provider.go`, `keys.go`). The HKDF labels in `keys.go` still say `sluis-mimic`: changing them gives every identity a new `sub`.
 - The audit log: the action table in [CONTRIBUTING.md](CONTRIBUTING.md#the-audit-log), its messages and fields.
 
