@@ -197,6 +197,54 @@ mimic logs each list, read, delete and clear, and each refusal, with the tenant,
 
 Point a realm's SMTP at the installation's Mailpit, with a sender at the tenant's mail domain, such as `no-reply@<mail_domain>`.
 
+## Passkeys
+
+mimic holds virtual passkey keychains for its test identities ([0057](https://github.com/truvity/sluis/blob/main/docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md), "Virtual passkey keychains"): one keychain per tenant and fixed identity. A keychain holds WebAuthn credentials, each an ES256 key pair made by mimic at registration. The private key is kept only sealed, under a key derived from `keys.secret`, and no API or page returns it. mimic answers a registration with attestation `none` and its own AAGUID, a marker and never a control. The keychains are on when the config has `passkeys`, and they are kept in memory: a restart empties them, so a CI run registers its passkeys afresh. The durable store of 0057 is a later step.
+
+**The allow-list.** `passkeys.hosts` holds the exact hosts mimic signs for, each the relying party id of its own pages:
+- An entry with no `paths` is allowed whole: a `-test` host, or `localhost`.
+- An entry with `paths` is allowed only for pages under one of them. This is a primary host of development whose listed realms are the only ones there that keep passkeys, under the amendment of 0057.
+
+mimic refuses, and logs, each of these:
+- an origin whose host is not listed;
+- a page outside the listed paths;
+- a relying party id that is not the page's own host;
+- an origin that is not `https`, other than `http` on `localhost`.
+
+**The connector** is the browser extension in [`extension/`](../extension/README.md). It reads the allow-list, takes over `navigator.credentials.create` and `.get` on the listed pages, and sends each call here under the person's or the CI job's mimic session. It holds no keys.
+
+**Who may use a keychain.** A session plugs in one keychain at a time: an identity of a tenant whose `act_as` its groups hold. From then on, every registration and sign-in that the connector carries for that session uses that keychain. Every keychain of a tenant is shared by everyone who may act in the tenant, as its identities are.
+
+| Path | What it does |
+|---|---|
+| `GET /passkeys/hosts` | The allow-list, `{"hosts": [{"host", "paths"}]}`; no session needed |
+| `POST /<profile>/<tenant>/passkeys/{identity}/plug` | Plugs the identity's keychain into the session: `{"tenant", "identity", "flags", "fail"}` |
+| `GET /passkeys/plug`, `DELETE /passkeys/plug` | The plugged keychain (`404` when none); unplug, `204` |
+| `PUT /passkeys/settings` | `{"flags": {"up", "uv", "be", "bs"}, "fail"}`: the flags of the next answers (default UP and UV), and a failure of the next answer only: `cancel`, `timeout`, `counter_back` or `wrong_rp` |
+| `POST /passkeys/create`, `POST /passkeys/get` | The connector's calls: `{"origin", "url", "publicKey"}`, with the page's options in the WebAuthn JSON form; the answer is the credential in the same form, as `PublicKeyCredential.toJSON()` gives it |
+| `GET /<profile>/<tenant>/passkeys/{identity}` | The keychain's credentials: `id`, `rp_id`, `user_handle`, `user_name`, `counter`, `created`, `public_key` (the uncompressed point) and `aaguid`; never a private key |
+| `DELETE /<profile>/<tenant>/passkeys/{identity}/{credential}` | Deletes a credential, `204` |
+| `GET /passkeys`, `POST /passkeys` | The page: the allow-list, the plugged keychain, its flags, a failure and its credentials, and the keychains the person may plug in; its forms carry a token bound to the session |
+
+**The rules of the API:**
+- A `POST` or `PUT` takes a JSON body only (`Content-Type: application/json`). A cross-site form cannot send one, and a cross-site script must pass a preflight that mimic never answers.
+- An error of a call is `{"error", "error_description"}`. For `create` and `get`, `error` is the name of the `DOMException` the connector throws: `SecurityError`, `NotAllowedError`, `InvalidStateError`, `NotSupportedError` or `TypeError`.
+
+**What mimic does when it answers.**
+- **On a registration** it builds the client data as the browser does, and checks the challenge and the relying party id. It makes ES256 only, refuses an excluded credential that the keychain holds, and replaces a credential of the same relying party and user, as an authenticator does.
+- **On a sign-in** it takes the newest credential of the keychain for the relying party, among `allowCredentials` when the page names any, and moves its counter on by one.
+
+mimic logs every credential it makes and every signature with:
+- the tenant and the identity;
+- the credential;
+- the relying party id;
+- the flags and the counter;
+- the failure, if one was injected;
+- the page;
+- the real subject, as `sluis_sub` and `via`.
+
+A CI job hands over its token at `POST /session`, plugs in a keychain, and starts Chromium with the extension loaded, its `config.json` naming mimic and its session cookie set on mimic's host.
+
 ## Pointing a Keycloak realm at mimic
 
 Add an identity provider of the type OpenID Connect v1.0 to the realm, one per mimic tenant. Then add the realm's broker endpoint to the tenant's client in mimic.

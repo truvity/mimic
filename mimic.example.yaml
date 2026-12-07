@@ -35,3 +35,11 @@ tenants:
         secret: env:MIMIC_CLIENT_STAFF_EXAMPLE_B
     identities:
       - {username: carol, name: Carol Example, groups: [staff]}
+# The virtual passkey keychains (ADR 0057); off when absent. Exact hosts only: a host with paths is allowed only for
+# pages under them (a primary host of development whose listed realms keep passkeys).
+passkeys:
+  hosts:
+    - host: localhost
+    - host: idp.devel-test.example.com
+    - host: idp.devel.example.com
+      paths: [/realms/hub-example/]

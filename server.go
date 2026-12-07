@@ -34,7 +34,8 @@ type Server struct {
 	now     func() time.Time
 	log     *slog.Logger
 	mux     *http.ServeMux
-	mail    *mailpit // nil when the mailboxes are off
+	mail    *mailpit  // nil when the mailboxes are off
+	pk      *passkeys // nil when the passkeys are off
 
 	mu    sync.Mutex
 	codes map[string]*grant
@@ -89,6 +90,12 @@ func New(cfg *Config, o Options) (*Server, error) {
 	} else {
 		s.log.Info("mimic: " + mailOff)
 	}
+	if cfg.Passkeys != nil {
+		s.pk = newPasskeys(cfg.Passkeys)
+		s.log.Info("mimic: passkeys are on, kept in memory: a restart empties every keychain", "hosts", len(cfg.Passkeys.Hosts))
+	} else {
+		s.log.Info("mimic: " + passkeysOff)
+	}
 	s.routes()
 	return s, nil
 }
@@ -123,6 +130,7 @@ func (s *Server) routes() {
 		m.HandleFunc("POST "+p+"/userinfo", t.handleUserinfo)
 		s.mailRoutes(m, p, t)
 	}
+	s.passkeyRoutes(m)
 	s.mux = m
 }
 
