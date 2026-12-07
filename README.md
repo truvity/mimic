@@ -44,6 +44,7 @@ The image is `ghcr.io/truvity/mimic`: `master-<the first 12 characters of the co
 | `internal/version` | The version, set by `-ldflags -X` |
 | `internal/jwtbcp` | Test support: the negative vectors of RFC 8725 for a JWS verifier, copied from sluis |
 | `deploy/image` | The Dockerfile of the image |
+| `extension` | The Chrome extension that carries a page's WebAuthn calls to mimic's passkeys: connector 1 of ADR 0057 |
 
 ## Develop
 
