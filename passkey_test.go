@@ -3,13 +3,12 @@ package mimic_test
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
-	"math/big"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -127,6 +126,7 @@ type cbor struct {
 	i int
 }
 
+//nolint:gosec // a test reader of mimic's own CBOR, whose items are small
 func (c *cbor) head() (byte, uint64) {
 	x := c.b[c.i]
 	c.i++
@@ -145,6 +145,7 @@ func (c *cbor) head() (byte, uint64) {
 	return major, info
 }
 
+//nolint:gosec // as head
 func (c *cbor) value() any {
 	major, n := c.head()
 	switch major {
@@ -169,6 +170,19 @@ func (c *cbor) value() any {
 		return m
 	}
 	panic("cbor: major type not read by this test")
+}
+
+// p256Key reads a P-256 public key from its coordinates, through the SubjectPublicKeyInfo of an uncompressed point.
+func p256Key(t *testing.T, x, y []byte) *ecdsa.PublicKey {
+	t.Helper()
+	spki := append([]byte{0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
+		0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04}, append(append([]byte{}, x...), y...)...)
+	k, err := x509.ParsePKIXPublicKey(spki)
+	pub, ok := k.(*ecdsa.PublicKey)
+	if err != nil || !ok {
+		t.Fatalf("the COSE key is not a P-256 point: %v", err)
+	}
+	return pub
 }
 
 type made struct {
@@ -214,7 +228,7 @@ func checkAttestation(t *testing.T, out map[string]any, rpID, origin string) mad
 	if key[int64(1)] != int64(2) || key[int64(3)] != int64(-7) || key[int64(-1)] != int64(1) {
 		t.Fatalf("COSE key: %v", key)
 	}
-	pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(key[int64(-2)].([]byte)), Y: new(big.Int).SetBytes(key[int64(-3)].([]byte))}
+	pub := p256Key(t, key[int64(-2)].([]byte), key[int64(-3)].([]byte))
 	if !bytes.Equal(b64(t, resp["authenticatorData"].(string)), ad) || resp["publicKeyAlgorithm"] != float64(-7) {
 		t.Fatal("the response's authenticatorData or algorithm differs from the attestation's")
 	}
