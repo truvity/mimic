@@ -126,7 +126,6 @@ type cbor struct {
 	i int
 }
 
-//nolint:gosec // a test reader of mimic's own CBOR, whose items are small
 func (c *cbor) head() (byte, uint64) {
 	x := c.b[c.i]
 	c.i++
@@ -145,7 +144,7 @@ func (c *cbor) head() (byte, uint64) {
 	return major, info
 }
 
-//nolint:gosec // as head
+//nolint:gosec // a test reader of mimic's own CBOR, whose items are small
 func (c *cbor) value() any {
 	major, n := c.head()
 	switch major {
