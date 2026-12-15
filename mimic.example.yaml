@@ -35,15 +35,15 @@ tenants:
         secret: env:MIMIC_CLIENT_STAFF_EXAMPLE_B
     identities:
       - {username: carol, name: Carol Example, groups: [staff]}
-# The virtual passkey keychains (ADR 0057); off when absent. Exact hosts only, on the suffix list (localhost, a `-test` host,
-# or a host of devel.truvity.xyz). An entry names its pages with `paths` (only pages under them; a primary host of
-# development whose listed realms keep passkeys) or with `whole_host: true` (every page; only localhost or a `-test`
-# host). An entry with neither is refused.
+# The virtual passkey keychains (ADR 0057); off when absent. Exact hosts only, on the suffix list: localhost, a `-test`
+# host of truvity.xyz or truvity.com, or a host of devel.truvity.xyz. An entry names its pages with `paths` (only pages
+# under them; a primary host of development whose listed realms keep passkeys) or with `whole_host: true` (every page;
+# only localhost or a `-test` host). An entry with neither is refused.
 passkeys:
   hosts:
     - host: localhost
       whole_host: true
-    - host: idp.devel-test.example.com
+    - host: idp.devel-test.truvity.xyz
       whole_host: true
     - host: idp.devel.truvity.xyz
       paths: [/realms/hub-example/]

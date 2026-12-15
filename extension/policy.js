@@ -4,19 +4,26 @@
 // It mirrors, line for line in effect, the Go side's passkeyHostSuffixes, isTestHost and checkPasskeyHost in config.go;
 // both are tested against the same table, testdata/passkey-policy.json, so that they cannot drift apart.
 
-// HOST_SUFFIXES is the one list of the domains whose hosts the extension takes over WebAuthn on, besides localhost and
-// the `-test` hosts: the hub hosts of development. A host is on it when it is the suffix itself or a host under it.
+// The suffix list: the hosts the extension takes over WebAuthn on. A host is on it when it is
+//   - localhost;
+//   - a `-test` host: a host of TEST_DOMAINS with a label that ends in `-test`, such as idp.devel-test.truvity.xyz; or
+//   - a host of HOST_SUFFIXES, the hub hosts of development: the suffix itself, or a host under it.
 // The extension asks the person to grant each host (optional_host_permissions) and refuses a host outside the list
 // whatever mimic's allow-list says: the extension is installed in people's own browsers, and a config slip of a
-// mimic must not make it take over WebAuthn on a real site.
+// mimic must not make it take over WebAuthn on a real site. A `-test` label alone is no marker, since anyone can
+// register x-test.attacker.com: the label counts only under the group's own domains.
 const HOST_SUFFIXES = ["devel.truvity.xyz"];
+const TEST_DOMAINS = ["truvity.xyz", "truvity.com"];
+
+const underDomain = (h, d) => h === d || h.endsWith("." + d);
 
 const LABEL_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
-// isTestHost says whether h is localhost or a `-test` host: one whose label ends in `-test`, such as
-// idp.devel-test.example.com.
+// isTestHost says whether h is localhost or a `-test` host: one of TEST_DOMAINS with a label that ends in `-test`, such
+// as idp.devel-test.truvity.xyz.
 function isTestHost(h) {
   if (h === "localhost") return true;
+  if (!TEST_DOMAINS.some((d) => underDomain(h, d))) return false;
   return h.split(".").some((l) => l.endsWith("-test") && l.length > "-test".length);
 }
 
@@ -26,7 +33,7 @@ function hostOK(h) {
   if (h === "localhost") return true;
   const labels = h.split(".");
   if (labels.length < 2 || !labels.every((l) => LABEL_RE.test(l))) return false;
-  return isTestHost(h) || HOST_SUFFIXES.some((s) => h === s || h.endsWith("." + s));
+  return isTestHost(h) || HOST_SUFFIXES.some((s) => underDomain(h, s));
 }
 
 // pathOK says whether x is a path of an entry: it starts and ends with /, and holds no empty, `.` or `..` segment.
@@ -99,4 +106,4 @@ function matchesOf(h) {
   return schemes.flatMap((sc) => paths.map((x) => `${sc}://${h.host}${x}*`));
 }
 
-if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, isTestHost, hostOK, pathOK, entryOK, pathRefused, rawPathOf, pageAllowed, originsOf, matchesOf };
+if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, TEST_DOMAINS, isTestHost, hostOK, pathOK, entryOK, pathRefused, rawPathOf, pageAllowed, originsOf, matchesOf };
