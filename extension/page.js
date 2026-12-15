@@ -1,6 +1,7 @@
-// mimic's connector: runs in the page's own world on the allowed hosts only, and takes over navigator.credentials.create
-// and .get for public-key credentials. The options go to mimic in their WebAuthn JSON form; mimic's answer comes back
-// as a PublicKeyCredential. Other credential types go to the browser as before.
+// mimic's connector: runs in the page's own world, on the pages that mimic's allow-list names (the worker registers it
+// on those and on nothing wider), and takes over navigator.credentials.create and .get for public-key credentials. The
+// options go to mimic in their WebAuthn JSON form; mimic's answer comes back as a PublicKeyCredential. Other credential
+// types go to the browser as before, and so does every call from a page that is not on the allow-list.
 (() => {
   const creds = navigator.credentials;
   if (!creds || !window.PublicKeyCredential) return;
@@ -88,6 +89,10 @@
 
   const take = (kind, browser) => async function (options) {
     if (!options || !options.publicKey) return browser(options);
+    // A page that is not on mimic's allow-list (off its paths, or the scripts were dropped since) keeps the browser's own
+    // WebAuthn. This runs before everything else: also the autofill call below is the browser's on such a page.
+    const gate = await ask("check");
+    if (!gate.allowed) return browser(options);
     // The autofill (conditional) sign-in would sign at once, with no one pressing anything: mimic answers only a
     // modal call, which the person or the CI job starts on the page.
     if (kind === "get" && options.mediation === "conditional") {
@@ -97,6 +102,7 @@
     }
     if (options.signal && options.signal.aborted) throw new DOMException("aborted", "AbortError");
     const answer = await ask(kind, toJSON(options.publicKey));
+    if (answer.fallthrough) return browser(options);
     if (answer.error) {
       if (answer.error === "TypeError") throw new TypeError(answer.error_description);
       throw new DOMException(answer.error_description || answer.error, answer.error);

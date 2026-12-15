@@ -1,5 +1,6 @@
 // mimic's connector (sluis ADR 0057, connector 1): the extension's worker. It reads mimic's allow-list, takes over
-// navigator.credentials on the pages of the listed hosts (and, for a host listed with paths, only under them), and
+// navigator.credentials on the allowed pages (a host listed with paths only under them; any other page, and any call
+// when the allow-list cannot be read, is left to the browser's own WebAuthn), and
 // forwards each WebAuthn call to mimic under the person's or the CI job's mimic session. It holds no keys: mimic makes
 // every credential and signs every answer, and audits each one.
 
@@ -27,10 +28,39 @@ async function hostsNow() {
   return s.hosts || [];
 }
 
-// refresh reads the allow-list and registers the two content scripts on the hosts that the policy takes and the person
-// has granted. A host outside the suffix list is dropped whatever mimic says; a host that the person has not yet
-// granted is listed, as not granted, and gets no script (the options page asks for it).
+const SCRIPT_IDS = ["mimic-page", "mimic-bridge"];
+
+// dropScripts takes the takeover off every page: no scripts, and no host to answer for. It runs on every way a refresh
+// can fail, so that a mimic that is gone, or that dropped a host, leaves the browser's own WebAuthn alone.
+async function dropScripts() {
+  try {
+    await chrome.storage.session.remove("hosts");
+  } catch (e) {
+    // nothing to remove
+  }
+  try {
+    await chrome.scripting.unregisterContentScripts({ ids: SCRIPT_IDS });
+  } catch (e) {
+    // none registered
+  }
+}
+
+// refresh reads the allow-list and registers the two content scripts on the pages that the policy takes and the person
+// has granted: the listed paths of a host, or its whole host. A host outside the suffix list is dropped whatever mimic
+// says; a host that the person has not yet granted is listed, as not granted, and gets no script (the options page asks
+// for it). Whenever it cannot read the allow-list, it unregisters the scripts.
 async function refresh() {
+  let r;
+  try {
+    r = await refreshOnce();
+  } catch (e) {
+    r = { ok: false, why: String(e) };
+  }
+  if (!r.ok) await dropScripts();
+  return r;
+}
+
+async function refreshOnce() {
   const base = await mimicURL();
   if (!base) return { ok: false, why: "no mimic URL: set it on the options page" };
   const r = await fetch(base + "/passkeys/hosts", { credentials: "include" });
@@ -46,17 +76,14 @@ async function refresh() {
     hosts.push({ ...h, granted: await chrome.permissions.contains({ origins: originsOf(h.host) }) });
   }
   const granted = hosts.filter((h) => h.granted);
-  await chrome.storage.session.set({ hosts: granted });
-  const matches = granted.flatMap((h) => originsOf(h.host));
-  try {
-    await chrome.scripting.unregisterContentScripts({ ids: ["mimic-page", "mimic-bridge"] });
-  } catch (e) {
-    // none registered yet
-  }
+  const matches = granted.flatMap(matchesOf);
+  await dropScripts();
   if (matches.length) {
+    await chrome.storage.session.set({ hosts: granted });
+    // Not across sessions: after a restart the scripts are back only when mimic's allow-list has been read again.
     await chrome.scripting.registerContentScripts([
-      { id: "mimic-page", matches, js: ["page.js"], runAt: "document_start", world: "MAIN" },
-      { id: "mimic-bridge", matches, js: ["bridge.js"], runAt: "document_start" },
+      { id: "mimic-page", matches, js: ["page.js"], runAt: "document_start", world: "MAIN", persistAcrossSessions: false },
+      { id: "mimic-bridge", matches, js: ["bridge.js"], runAt: "document_start", persistAcrossSessions: false },
     ]);
   }
   return { ok: true, hosts, refused };
@@ -73,12 +100,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     refresh().then(reply, (e) => reply({ ok: false, why: String(e) }));
     return true;
   }
-  if (!sender.tab || sender.frameId !== 0 || !sender.url || !msg || (msg.kind !== "create" && msg.kind !== "get")) return false;
+  if (!sender.tab || sender.frameId !== 0 || !sender.url || !msg || !["check", "create", "get"].includes(msg.kind)) return false;
   (async () => {
     const hosts = await hostsNow();
-    if (!pageAllowed(hosts, sender.url)) {
-      return { error: "SecurityError", error_description: "the page is not on mimic's allow-list" };
-    }
+    const on = pageAllowed(hosts, sender.url);
+    // "check" asks whether the page is on the allow-list. A call from a page that is not (off the paths, or after the
+    // scripts were dropped) goes to the browser's own WebAuthn, as if the extension were not there.
+    if (msg.kind === "check") return { allowed: on };
+    if (!on) return { fallthrough: true };
     const base = await mimicURL();
     const r = await fetch(`${base}/passkeys/${msg.kind}`, {
       method: "POST",
