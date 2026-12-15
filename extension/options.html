@@ -7,10 +7,14 @@
 <body>
 <h1>mimic passkeys</h1>
 <p>The address of mimic, the test identity provider of development. Sign in there and plug in a keychain at
-<code>/passkeys</code>; the pages of mimic's allowed hosts then use its passkeys.</p>
+<code>/passkeys</code>. The extension then takes over WebAuthn on a host of mimic's allow-list only after you grant that
+host here, and only for a host of development (<code>localhost</code>, a <code>-test</code> host, or a host under
+<code>devel.truvity.xyz</code>).</p>
 <label>mimic: <input id="mimic" type="url" size="50" placeholder="https://mimic.example"></label>
 <button id="save">Save and read the allow-list</button>
 <pre id="status"></pre>
+<ul id="hosts"></ul>
+<script src="policy.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

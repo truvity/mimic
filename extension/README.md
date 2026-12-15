@@ -9,7 +9,19 @@ A Chrome extension (Manifest V3) that carries the WebAuthn calls of an allowed p
 | `background.js` | Reads mimic's allow-list at `GET /passkeys/hosts` and registers the two scripts below on its hosts. Forwards each call to `POST /passkeys/create` or `/passkeys/get`, with the session cookie of mimic's host and the page URL that the browser reports. It applies the allow-list's paths again before forwarding. |
 | `page.js` | Runs in the page's own world, on the listed hosts only. Replaces `navigator.credentials.create` and `.get` for public-key credentials, and leaves every other credential type to the browser. Answers no autofill (conditional) call: only a call the person or the CI job starts on the page. |
 | `bridge.js` | Relays between `page.js` and the worker. It adds nothing of its own. |
-| `options.html`, `options.js` | mimic's address, for a person's install. |
+| `policy.js` | The one place of the extension's host policy: the suffix list of hosts it may take over WebAuthn on (below). Loaded by the worker, by the options page and by the tests. |
+| `options.html`, `options.js` | mimic's address, for a person's install, and the grant of each host of the allow-list. |
+
+## Which hosts, and who decides
+
+The extension asks for no host at install: its manifest holds `localhost` as a required host permission and `https://*/*` only as an *optional* one. A host of mimic's allow-list gets the extension's scripts only after the person grants it on the options page, one host at a time (a CI job's browser is started with the permissions granted, as its profile is its own).
+
+Besides the person's grant, the extension takes a host only if it is on its suffix list, `HOST_SUFFIXES` and `isTestHost` in `policy.js`, whatever mimic's allow-list says:
+- `localhost`;
+- a `-test` host, one with a label that ends in `-test`, such as `idp.devel-test.example.com`;
+- a host of the development hubs: `devel.truvity.xyz` and the hosts under it.
+
+mimic's own config check (`checkPasskeyHost` in `config.go`) applies the same list, and a test holds both to one table, `testdata/passkey-policy.json`. To add a domain, change both and the table in one commit. Run the extension's tests with `node --test extension/policy.test.js`; `go test` runs them too when Node is installed.
 
 There are three refusals in a row:
 - the extension's host-and-path check;
@@ -21,7 +33,7 @@ The worker takes the page's URL from the browser, never from the page.
 ## A person's install
 
 1. Load the folder as an unpacked extension (`chrome://extensions`, developer mode).
-2. On the options page, set mimic's address and save. The extension reads the allow-list.
+2. On the options page, set mimic's address and save. The extension reads the allow-list. Grant each host you want it to take over.
 3. Sign in at mimic, and plug in a keychain at `/passkeys`.
 4. Open a page of an allowed host. Its passkey registration and sign-in now use that keychain.
 

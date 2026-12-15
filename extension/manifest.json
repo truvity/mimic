@@ -5,7 +5,8 @@
   "description": "Carries an allowed page's WebAuthn calls to mimic, the test identity provider of development, and mimic's answers back. It holds no keys.",
   "minimum_chrome_version": "111",
   "permissions": ["scripting", "storage"],
-  "host_permissions": ["https://*/*", "http://localhost/*"],
+  "host_permissions": ["http://localhost/*", "https://localhost/*"],
+  "optional_host_permissions": ["https://*/*"],
   "background": {"service_worker": "background.js"},
   "options_page": "options.html"
 }

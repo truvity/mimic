@@ -263,8 +263,43 @@ func (p *Passkeys) check() []error {
 	return errs
 }
 
+// passkeyHostSuffixes is the one list of the domains whose hosts mimic may sign passkeys for, besides localhost and the
+// `-test` hosts (see isTestHost): the hub hosts of development. A host is on it when it is the suffix itself or a host
+// under it. mimic's connector, the browser extension, holds the same list in extension/policy.js, and the two are
+// tested against the same table (testdata/passkey-policy.json). A host outside the list is refused by `mimic check`
+// and by the extension, whatever the config says: the extension is installed in people's own browsers, and a config
+// slip must not make it take over WebAuthn on a real site.
+var passkeyHostSuffixes = []string{"devel.truvity.xyz"}
+
+// isTestHost says whether h is localhost or a `-test` host: one whose label ends in `-test`, such as
+// idp.devel-test.example.com. The label is the marker of a host that only tests use.
+func isTestHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	for _, l := range strings.Split(h, ".") {
+		if strings.HasSuffix(l, "-test") && len(l) > len("-test") {
+			return true
+		}
+	}
+	return false
+}
+
+// passkeyHostAllowed says whether h is on the suffix list: localhost, a `-test` host, or a host of passkeyHostSuffixes.
+func passkeyHostAllowed(h string) bool {
+	if isTestHost(h) {
+		return true
+	}
+	for _, s := range passkeyHostSuffixes {
+		if h == s || strings.HasSuffix(h, "."+s) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkPasskeyHost takes localhost or an exact lower-case host name of two labels or more: no scheme, port, wildcard
-// or IP address, since a relying party id is a host name.
+// or IP address, since a relying party id is a host name. It must also be on the suffix list, passkeyHostSuffixes.
 func checkPasskeyHost(h string) error {
 	if h == "localhost" {
 		return nil
@@ -280,6 +315,9 @@ func checkPasskeyHost(h string) error {
 		if !labelRE.MatchString(l) {
 			return fmt.Errorf("%q is not an exact lower-case host name (no wildcard, scheme or port)", h)
 		}
+	}
+	if !passkeyHostAllowed(h) {
+		return fmt.Errorf("%q is not on the suffix list: localhost, a `-test` host, or a host of %s", h, strings.Join(passkeyHostSuffixes, ", "))
 	}
 	return nil
 }

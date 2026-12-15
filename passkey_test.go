@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	rpHost    = "rp.example"
+	rpHost    = "rp-test.example"
 	rpOrigin  = "https://" + rpHost
-	hubHost   = "hub.example"
+	hubHost   = "idp.devel.truvity.xyz"
 	hubOrigin = "https://" + hubHost
 	tenantB   = "/google/example-b"
 )
@@ -504,8 +504,8 @@ func TestThePageNeedsTheSessionsToken(t *testing.T) {
 
 func TestTheConfigRefusesAWildcardOrAnAddress(t *testing.T) {
 	for _, h := range []mimic.PasskeyHost{
-		{Host: "*.example"}, {Host: "127.0.0.1"}, {Host: "example"}, {Host: "rp.example:443"}, {Host: "https://rp.example"},
-		{Host: "rp.example", Paths: []string{"/realms/hub"}}, {Host: "rp.example", Paths: []string{"realms/"}},
+		{Host: "*.example"}, {Host: "127.0.0.1"}, {Host: "example"}, {Host: "rp-test.example:443"}, {Host: "https://rp-test.example"}, {Host: "github.com"}, {Host: "idp.example.com"},
+		{Host: "rp-test.example", Paths: []string{"/realms/hub"}}, {Host: "rp-test.example", Paths: []string{"realms/"}},
 	} {
 		m := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
 		m.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}
