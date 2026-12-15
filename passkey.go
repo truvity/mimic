@@ -104,8 +104,32 @@ func (pk *passkeys) entry(host string) *PasskeyHost {
 	return nil
 }
 
+// pathRefused says why a page path is refused whatever the allow-list says, or "" when it is not. The path is the
+// escaped one, as the page sent it: no encoded dot (%2e) or slash (%2f) or backslash (%5c, a literal backslash), no `;` (a path
+// parameter, which some servers strip), and no `.` or `..` segment. Each of these lets a path that starts under a
+// listed prefix reach another one on a server that decodes or normalizes it.
+//
+// This is a filter on what the connector reports, not a boundary: the page URL comes from a caller who holds a session
+// and may send any claim, and a script on a listed page can still act inside it. What it keeps out is the honest
+// mistake and the obvious bypass, such as /realms/hub/%2e%2e/staff/login.
+func pathRefused(escaped string) string {
+	lower := strings.ToLower(escaped)
+	for _, bad := range []string{"%2e", "%2f", "%5c", "\\", ";"} {
+		if strings.Contains(lower, bad) {
+			return fmt.Sprintf("a path with %q", bad)
+		}
+	}
+	for seg := range strings.SplitSeq(escaped, "/") {
+		if seg == "." || seg == ".." {
+			return "a path with a dot segment"
+		}
+	}
+	return ""
+}
+
 // allowed checks a request's origin and page against the allow-list and answers the origin's host, which is the only
-// relying party id mimic signs for on that page.
+// relying party id mimic signs for on that page. The path guard (pathRefused) applies to every page, and a port is
+// allowed on localhost only.
 func (pk *passkeys) allowed(origin, page string) (string, error) {
 	o, err := url.Parse(origin)
 	if err != nil || o.Host == "" || o.Path != "" || o.RawQuery != "" || o.Fragment != "" || o.User != nil {
@@ -115,6 +139,9 @@ func (pk *passkeys) allowed(origin, page string) (string, error) {
 	if o.Scheme != "https" && (o.Scheme != "http" || host != "localhost") {
 		return "", errors.New("origin: https, or http on localhost")
 	}
+	if o.Port() != "" && host != "localhost" {
+		return "", errors.New("origin: a port is allowed on localhost only")
+	}
 	e := pk.entry(host)
 	if e == nil {
 		return "", fmt.Errorf("%s is not on mimic's allow-list", host)
@@ -123,12 +150,12 @@ func (pk *passkeys) allowed(origin, page string) (string, error) {
 	if err != nil || p.Scheme+"://"+p.Host != origin || p.User != nil {
 		return "", errors.New("page: a URL of the origin")
 	}
-	if !e.WholeHost {
-		path := p.EscapedPath()
-		if strings.Contains(path, "/../") || strings.Contains(path, "/./") ||
-			!slices.ContainsFunc(e.Paths, func(x string) bool { return strings.HasPrefix(path, x) }) {
-			return "", fmt.Errorf("the page is not under a path that the allow-list holds for %s", host)
-		}
+	path := p.EscapedPath()
+	if why := pathRefused(path); why != "" {
+		return "", fmt.Errorf("page: %s", why)
+	}
+	if !e.WholeHost && !slices.ContainsFunc(e.Paths, func(x string) bool { return strings.HasPrefix(path, x) }) {
+		return "", fmt.Errorf("the page is not under a path that the allow-list holds for %s", host)
 	}
 	return host, nil
 }

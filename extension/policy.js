@@ -45,10 +45,50 @@ function entryOK(h) {
   return paths.length > 0;
 }
 
+// pathRefused says why a page path is refused whatever the allow-list says, or "" when it is not. The path is the raw
+// one, as the URL was written: no encoded dot (%2e) or slash (%2f) or backslash (%5c, a literal backslash), no `;` (a path parameter,
+// which some servers strip), and no `.` or `..` segment. Each of these lets a path that starts under a listed prefix
+// reach another one on a server that decodes or normalizes it. Go's pathRefused in passkey.go says the same.
+//
+// This is a filter on the page URL that the browser reports, not a boundary: a script on a listed page can still act
+// inside it. What it keeps out is the honest mistake and the obvious bypass, such as /realms/hub/%2e%2e/staff/login.
+function pathRefused(raw) {
+  const lower = raw.toLowerCase();
+  for (const bad of ["%2e", "%2f", "%5c", "\\", ";"]) {
+    if (lower.includes(bad)) return `a path with ${JSON.stringify(bad)}`;
+  }
+  if (raw.split("/").some((seg) => seg === "." || seg === "..")) return "a path with a dot segment";
+  return "";
+}
+
+// rawPathOf is the path of a URL as it was written, before the URL parser collapses its dot segments.
+function rawPathOf(s) {
+  const m = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/.exec(s);
+  return m ? m[1] || "/" : null;
+}
+
+// pageAllowed applies the allow-list to the page that sent a call, as mimic does again on its side: https, or http on
+// localhost; a port on localhost only; no user info; the path guard; and the entry's paths, or its whole host.
+function pageAllowed(entries, pageURL) {
+  let u;
+  try {
+    u = new URL(pageURL);
+  } catch (e) {
+    return false;
+  }
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && u.hostname === "localhost")) return false;
+  if (u.username || u.password || (u.port && u.hostname !== "localhost")) return false;
+  const raw = rawPathOf(pageURL);
+  if (raw === null || pathRefused(raw) || pathRefused(u.pathname)) return false;
+  const h = entries.find((x) => x.host === u.hostname);
+  if (!h || !entryOK(h)) return false;
+  return h.whole_host === true || h.paths.some((x) => raw.startsWith(x));
+}
+
 // originsOf is the match patterns to ask the person for, to take over a host.
 function originsOf(host) {
   if (host === "localhost") return ["http://localhost/*", "https://localhost/*"];
   return [`https://${host}/*`];
 }
 
-if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, isTestHost, hostOK, pathOK, entryOK, originsOf };
+if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, isTestHost, hostOK, pathOK, entryOK, pathRefused, rawPathOf, pageAllowed, originsOf };

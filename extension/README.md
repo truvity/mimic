@@ -23,6 +23,8 @@ Besides the person's grant, the extension takes a host only if it is on its suff
 
 mimic's own config check (`checkPasskeyHost` in `config.go`) applies the same list, and a test holds both to one table, `testdata/passkey-policy.json`. To add a domain, change both and the table in one commit. Run the extension's tests with `node --test extension/policy.test.js`; `go test` runs them too when Node is installed.
 
+The path guard of `policy.js` (`pathRefused`, `pageAllowed`) refuses a page whose path holds an encoded dot or slash (`%2e`, `%2f`, `%5c`), a `;`, or a `.` or `..` segment, and a page with a port off `localhost`. It is a filter, not a boundary: it keeps out the honest mistake and the obvious bypass, such as `/realms/hub/%2e%2e/staff/login`. mimic applies the same guard (`pathRefused` in `passkey.go`), and both are tested against `testdata/passkey-policy.json`.
+
 There are three refusals in a row:
 - the extension's host-and-path check;
 - mimic's host check;

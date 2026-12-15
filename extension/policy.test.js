@@ -19,3 +19,7 @@ test("what is asked of the person is the host and nothing wider", () => {
 test("an entry names its pages one way, and no paths never means the whole host", () => {
   for (const c of table.entries) assert.strictEqual(policy.entryOK(c.entry), c.ok, JSON.stringify(c.entry));
 });
+
+test("a page is allowed by its host, its port and its path, and by no encoded dot or slash", () => {
+  for (const c of table.pages) assert.strictEqual(policy.pageAllowed(table.page_entries, c.page), c.ok, `${c.name}: ${c.page}`);
+});

@@ -62,23 +62,6 @@ async function refresh() {
   return { ok: true, hosts, refused };
 }
 
-// allowed applies the allow-list to the page that sent a call, as mimic does again on its side.
-function allowed(hosts, pageURL) {
-  let u;
-  try {
-    u = new URL(pageURL);
-  } catch (e) {
-    return false;
-  }
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && u.hostname === "localhost")) return false;
-  const h = hosts.find((x) => x.host === u.hostname);
-  if (!h || !entryOK(h)) return false;
-  if (h.whole_host === true) return true;
-  const p = u.pathname;
-  if (p.includes("/../") || p.includes("/./")) return false;
-  return h.paths.some((x) => p.startsWith(x));
-}
-
 chrome.runtime.onInstalled.addListener(() => { refresh(); });
 chrome.runtime.onStartup.addListener(() => { refresh(); });
 // A host the person grants or takes back on the options page, or in the browser's own settings, changes the scripts.
@@ -93,7 +76,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!sender.tab || sender.frameId !== 0 || !sender.url || !msg || (msg.kind !== "create" && msg.kind !== "get")) return false;
   (async () => {
     const hosts = await hostsNow();
-    if (!allowed(hosts, sender.url)) {
+    if (!pageAllowed(hosts, sender.url)) {
       return { error: "SecurityError", error_description: "the page is not on mimic's allow-list" };
     }
     const base = await mimicURL();

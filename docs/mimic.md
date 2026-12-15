@@ -210,7 +210,11 @@ mimic refuses, and logs, each of these:
 - an origin whose host is not listed;
 - a page outside the listed paths;
 - a relying party id that is not the page's own host;
-- an origin that is not `https`, other than `http` on `localhost`.
+- an origin that is not `https`, other than `http` on `localhost`;
+- an origin with a port, other than on `localhost`;
+- a page path with an encoded dot (`%2e`), slash (`%2f`) or backslash (`%5c`), a `;`, or a `.` or `..` segment, such as `/realms/hub/%2e%2e/staff/login` or `/realms/hub/..;/staff/`.
+
+The path guard is a filter, not a boundary. The page URL is what the connector reports, and a caller who holds a session may send any claim to `POST /passkeys/create`; a script on a listed page can also open another page of the same origin and call WebAuthn there. The guard keeps out the honest mistake and the obvious bypass. What bounds the damage is the short allow-list (the suffix list and the paths of each host) and the act-as group of the tenant.
 
 **The connector** is the browser extension in [`extension/`](../extension/README.md). It reads the allow-list, takes over `navigator.credentials.create` and `.get` on the listed pages, and sends each call here under the person's or the CI job's mimic session. It holds no keys.
 

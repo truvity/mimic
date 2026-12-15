@@ -41,5 +41,42 @@
     {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["/realms/./"]}, "ok": false},
     {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["/realms/hub/", "/realms/hub/"]}, "ok": false},
     {"entry": {"host": "github.com", "paths": ["/realms/hub/"]}, "ok": false}
+  ],
+  "page_entries": [
+    {"host": "idp.devel.truvity.xyz", "paths": ["/realms/hub/"]},
+    {"host": "rp-test.example", "whole_host": true},
+    {"host": "localhost", "whole_host": true}
+  ],
+  "pages": [
+    {"name": "a listed realm", "page": "https://idp.devel.truvity.xyz/realms/hub/", "ok": true},
+    {"name": "a listed realm, a deep page with a query and a fragment", "page": "https://idp.devel.truvity.xyz/realms/hub/protocol/openid-connect/auth?client_id=x&session_code=y#f", "ok": true},
+    {"name": "a whole test host", "page": "https://rp-test.example/any/page", "ok": true},
+    {"name": "a whole test host, no path", "page": "https://rp-test.example", "ok": true},
+    {"name": "localhost over http with a port", "page": "http://localhost:8080/x", "ok": true},
+    {"name": "localhost over https with a port", "page": "https://localhost:8443/x", "ok": true},
+    {"name": "another realm of the host", "page": "https://idp.devel.truvity.xyz/realms/staff/login", "ok": false},
+    {"name": "the admin console of the host", "page": "https://idp.devel.truvity.xyz/admin/master/console/", "ok": false},
+    {"name": "the listed prefix without its slash", "page": "https://idp.devel.truvity.xyz/realms/hub", "ok": false},
+    {"name": "a longer name with the prefix", "page": "https://idp.devel.truvity.xyz/realms/hubx/", "ok": false},
+    {"name": "a dot-dot segment", "page": "https://idp.devel.truvity.xyz/realms/hub/../staff/login", "ok": false},
+    {"name": "an encoded dot-dot", "page": "https://idp.devel.truvity.xyz/realms/hub/%2e%2e/staff/login", "ok": false},
+    {"name": "an upper-case encoded dot-dot", "page": "https://idp.devel.truvity.xyz/realms/hub/%2E%2E/staff/login", "ok": false},
+    {"name": "a half-encoded dot-dot", "page": "https://idp.devel.truvity.xyz/realms/hub/.%2e/staff/login", "ok": false},
+    {"name": "the other half-encoded dot-dot", "page": "https://idp.devel.truvity.xyz/realms/hub/%2e./staff/login", "ok": false},
+    {"name": "a trailing dot-dot", "page": "https://idp.devel.truvity.xyz/realms/hub/..", "ok": false},
+    {"name": "a dot-dot with a path parameter", "page": "https://idp.devel.truvity.xyz/realms/hub/..;/staff/", "ok": false},
+    {"name": "a path parameter", "page": "https://idp.devel.truvity.xyz/realms/hub/a;b/", "ok": false},
+    {"name": "a single-dot segment", "page": "https://idp.devel.truvity.xyz/realms/hub/./x", "ok": false},
+    {"name": "an encoded slash", "page": "https://idp.devel.truvity.xyz/realms/hub/a%2fb", "ok": false},
+    {"name": "an upper-case encoded slash", "page": "https://idp.devel.truvity.xyz/realms/hub/a%2Fb", "ok": false},
+    {"name": "an encoded backslash", "page": "https://idp.devel.truvity.xyz/realms/hub/a%5cb", "ok": false},
+    {"name": "a port off localhost", "page": "https://idp.devel.truvity.xyz:8443/realms/hub/", "ok": false},
+    {"name": "a port off localhost, test host", "page": "https://rp-test.example:8443/", "ok": false},
+    {"name": "http off localhost", "page": "http://idp.devel.truvity.xyz/realms/hub/", "ok": false},
+    {"name": "a host off the list", "page": "https://other.example/realms/hub/", "ok": false},
+    {"name": "user info before the host", "page": "https://user@idp.devel.truvity.xyz/realms/hub/", "ok": false},
+    {"name": "a dot-dot on a whole host", "page": "https://rp-test.example/a/../b", "ok": false},
+    {"name": "an encoded dot-dot on a whole host", "page": "https://rp-test.example/a/%2e%2e/b", "ok": false},
+    {"name": "a path parameter on a whole host", "page": "https://rp-test.example/a;b", "ok": false}
   ]
 }
