@@ -91,4 +91,12 @@ function originsOf(host) {
   return [`https://${host}/*`];
 }
 
-if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, isTestHost, hostOK, pathOK, entryOK, pathRefused, rawPathOf, pageAllowed, originsOf };
+// matchesOf is the match patterns of the content scripts for an entry: the pages of its listed paths, or its whole host.
+// The scripts are registered on these and on nothing wider, so a page off the paths has no takeover at all.
+function matchesOf(h) {
+  const schemes = h.host === "localhost" ? ["http", "https"] : ["https"];
+  const paths = h.whole_host === true ? ["/"] : h.paths;
+  return schemes.flatMap((sc) => paths.map((x) => `${sc}://${h.host}${x}*`));
+}
+
+if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, isTestHost, hostOK, pathOK, entryOK, pathRefused, rawPathOf, pageAllowed, originsOf, matchesOf };

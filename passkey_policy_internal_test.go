@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -72,14 +73,18 @@ func TestThePageGuardRefusesEncodedDotsSlashesParametersAndPorts(t *testing.T) {
 	}
 }
 
-// The extension's policy is JavaScript, tested with Node against the same table. Where Node is not installed the test
+// The extension's policy and worker are JavaScript, tested with Node (the policy against the same table). Where Node is not installed the test
 // says so and skips; CI's runner has it.
-func TestTheExtensionPolicyPassesTheSameTable(t *testing.T) {
+func TestTheExtensionsOwnTestsPass(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed: the extension's policy tests did not run")
 	}
-	if out, err := exec.Command(node, "--test", "extension/policy.test.js").CombinedOutput(); err != nil { //nolint:gosec // fixed arguments
+	files, err := filepath.Glob("extension/*.test.js")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("the extension's tests: %v %v", files, err)
+	}
+	if out, err := exec.Command(node, append([]string{"--test"}, files...)...).CombinedOutput(); err != nil { //nolint:gosec // fixed arguments
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}
 }
