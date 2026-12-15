@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	rpHost    = "rp-test.example"
+	rpHost    = "rp-test.truvity.xyz"
 	rpOrigin  = "https://" + rpHost
 	hubHost   = "idp.devel.truvity.xyz"
 	hubOrigin = "https://" + hubHost
@@ -315,7 +315,7 @@ func TestOnlyTheAllowListAndItsPathsAreSignedFor(t *testing.T) {
 		name, origin, page, rpID string
 	}{
 		{"a host off the list", "https://other.example", "https://other.example/", ""},
-		{"a parent domain of a listed host", rpOrigin, rpOrigin + "/", "example"},
+		{"a parent domain of a listed host", rpOrigin, rpOrigin + "/", "truvity.xyz"},
 		{"another host as the rp id", rpOrigin, rpOrigin + "/", hubHost},
 		{"a page of another origin", rpOrigin, hubOrigin + "/realms/hub/", ""},
 		{"http on a listed host", "http://" + rpHost, "http://" + rpHost + "/", ""},
@@ -513,8 +513,8 @@ func TestThePageNeedsTheSessionsToken(t *testing.T) {
 
 func TestTheConfigRefusesAWildcardOrAnAddress(t *testing.T) {
 	for _, h := range []mimic.PasskeyHost{
-		{Host: "*.example"}, {Host: "127.0.0.1"}, {Host: "example"}, {Host: "rp-test.example:443"}, {Host: "https://rp-test.example"}, {Host: "github.com"}, {Host: "idp.example.com"},
-		{Host: "rp-test.example", Paths: []string{"/realms/hub"}}, {Host: "rp-test.example", Paths: []string{"realms/"}},
+		{Host: "*.example"}, {Host: "127.0.0.1"}, {Host: "example"}, {Host: "rp-test.truvity.xyz:443"}, {Host: "https://rp-test.truvity.xyz"}, {Host: "github.com"}, {Host: "idp.example.com"},
+		{Host: "rp-test.truvity.xyz", Paths: []string{"/realms/hub"}}, {Host: "rp-test.truvity.xyz", Paths: []string{"realms/"}},
 	} {
 		m := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
 		m.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}

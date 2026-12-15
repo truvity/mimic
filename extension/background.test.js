@@ -76,10 +76,10 @@ test("a refresh registers the scripts on the listed paths only, and not across s
 });
 
 test("a whole host is a pattern of the whole host, and only for a test host", async () => {
-  const entries = [{ host: "rp-test.example", whole_host: true }, { host: "github.com", whole_host: true }];
-  const w = worker({ net: allowList(entries), granted: ["https://rp-test.example/*"] });
+  const entries = [{ host: "rp-test.truvity.xyz", whole_host: true }, { host: "github.com", whole_host: true }];
+  const w = worker({ net: allowList(entries), granted: ["https://rp-test.truvity.xyz/*"] });
   const r = await w.ctx.refresh();
-  same(w.registered.get("mimic-page").matches, ["https://rp-test.example/*"]);
+  same(w.registered.get("mimic-page").matches, ["https://rp-test.truvity.xyz/*"]);
   same(r.refused, ["github.com"]);
 });
 

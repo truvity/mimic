@@ -16,9 +16,9 @@ A Chrome extension (Manifest V3) that carries the WebAuthn calls of an allowed p
 
 The extension asks for no host at install: its manifest holds `localhost` as a required host permission and `https://*/*` only as an *optional* one. A host of mimic's allow-list gets the extension's scripts only after the person grants it on the options page, one host at a time (a CI job's browser is started with the permissions granted, as its profile is its own).
 
-Besides the person's grant, the extension takes a host only if it is on its suffix list, `HOST_SUFFIXES` and `isTestHost` in `policy.js`, whatever mimic's allow-list says:
+Besides the person's grant, the extension takes a host only if it is on its suffix list, `HOST_SUFFIXES` and `TEST_DOMAINS` and `isTestHost` in `policy.js`, whatever mimic's allow-list says:
 - `localhost`;
-- a `-test` host, one with a label that ends in `-test`, such as `idp.devel-test.example.com`;
+- a `-test` host, one under `truvity.xyz` or `truvity.com` with a label that ends in `-test`, such as `idp.devel-test.truvity.xyz`;
 - a host of the development hubs: `devel.truvity.xyz` and the hosts under it.
 
 mimic's own config check (`checkPasskeyHost` in `config.go`) applies the same list, and a test holds both to one table, `testdata/passkey-policy.json`. To add a domain, change both and the table in one commit. Run the extension's tests with `node --test extension/*.test.js`; `go test` runs them too when Node is installed.
