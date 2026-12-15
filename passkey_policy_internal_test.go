@@ -2,6 +2,7 @@ package mimic
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"testing"
@@ -13,6 +14,12 @@ type policyTable struct {
 		Host string `json:"host"`
 		OK   bool   `json:"ok"`
 	} `json:"hosts"`
+	PageEntries []PasskeyHost `json:"page_entries"`
+	Pages       []struct {
+		Name string `json:"name"`
+		Page string `json:"page"`
+		OK   bool   `json:"ok"`
+	} `json:"pages"`
 	Entries []struct {
 		Entry PasskeyHost `json:"entry"`
 		OK    bool        `json:"ok"`
@@ -45,6 +52,22 @@ func TestAnEntryNamesItsPagesOneWayAndNoPathsNeverMeansTheWholeHost(t *testing.T
 		errs := (&Passkeys{Hosts: []PasskeyHost{c.Entry}}).check()
 		if (len(errs) == 0) != c.OK {
 			t.Errorf("entry %+v: errors %v, want accepted=%v", c.Entry, errs, c.OK)
+		}
+	}
+}
+
+// The page guard is a filter, not a boundary (pathRefused says so); this table holds the bypasses of the review of the PR.
+func TestThePageGuardRefusesEncodedDotsSlashesParametersAndPorts(t *testing.T) {
+	tab := readPolicyTable(t)
+	pk := &passkeys{cfg: &Passkeys{Hosts: tab.PageEntries}}
+	for _, c := range tab.Pages {
+		u, err := url.Parse(c.Page)
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		_, err = pk.allowed(u.Scheme+"://"+u.Host, c.Page)
+		if (err == nil) != c.OK {
+			t.Errorf("%s: %s: error %v, want allowed=%v", c.Name, c.Page, err, c.OK)
 		}
 	}
 }
