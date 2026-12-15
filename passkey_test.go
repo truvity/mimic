@@ -9,10 +9,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/truvity/mimic"
@@ -546,5 +548,48 @@ func TestTheConfigRefusesAWildcardOrAnAddress(t *testing.T) {
 	m.Passkeys = &mimic.Passkeys{}
 	if err := m.Check(); err == nil {
 		t.Error("no hosts: accepted")
+	}
+}
+
+// syncBuffer is a log sink that the server's goroutines and the test share.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestTheAuditLogHoldsAPageByOriginAndPathOnly(t *testing.T) {
+	var logs syncBuffer
+	m := mimictest.StartWith(t, withPasskeys, mimic.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	b := m.HandOff("ci-job", []string{actAsB})
+	plugIn(t, m, b, tenantB, "alice")
+	const query = "?session_code=SECRETCODE&tab_id=TABID&execution=EXEC#FRAGMENT"
+	if st, out := ceremony(t, m, b, "create", hubOrigin, hubOrigin+"/realms/hub/login-actions/authenticate"+query, createOptions(hubHost, "u")); st != http.StatusOK {
+		t.Fatalf("a page of a listed realm: %d %v", st, out)
+	}
+	if st, _ := ceremony(t, m, b, "create", hubOrigin, hubOrigin+"/realms/staff/login"+query, createOptions(hubHost, "u")); st != http.StatusForbidden {
+		t.Fatalf("a page of another realm: %d", st)
+	}
+	out := logs.String()
+	for _, want := range []string{"passkey made", "refused, a passkey request off the allow-list", hubOrigin + "/realms/hub/login-actions/authenticate", hubOrigin + "/realms/staff/login"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %q:\n%s", want, out)
+		}
+	}
+	for _, leak := range []string{"SECRETCODE", "TABID", "EXEC", "FRAGMENT", "session_code"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("the log holds %q of the page's query or fragment:\n%s", leak, out)
+		}
 	}
 }

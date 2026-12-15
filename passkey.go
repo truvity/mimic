@@ -666,7 +666,7 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 	}
 	host, err := s.pk.allowed(req.Origin, req.URL)
 	if err != nil {
-		s.log.Info("mimic: refused, a passkey request off the allow-list", "origin", cut(req.Origin, 255), "page", cut(req.URL, 512),
+		s.log.Info("mimic: refused, a passkey request off the allow-list", "origin", cut(req.Origin, 255), "page", pageForLog(req.URL),
 			"reason", err.Error(), "sluis_sub", ses.Sub, "via", ses.Via)
 		refused(http.StatusForbidden, "SecurityError", "%v", err).write(w)
 		return
@@ -714,7 +714,7 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 		event = "mimic: passkey made"
 	}
 	s.log.Info(event, "tenant", p.tenant.cfg.path(), "identity", p.identity, "credential", enc(c.ID), "rp_id", c.RPID,
-		"flags", flagNames(p.flags), "counter", c.Counter, "failure", fail, "page", cut(req.URL, 512), "sluis_sub", ses.Sub, "via", ses.Via)
+		"flags", flagNames(p.flags), "counter", c.Counter, "failure", fail, "page", pageForLog(req.URL), "sluis_sub", ses.Sub, "via", ses.Via)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -916,6 +916,15 @@ func (t *tenant) deleteCredential(ses *session, id *Identity, cid []byte) bool {
 }
 
 // cut shortens a string to n bytes for a log line.
+// pageForLog is a page URL as the log may hold it: the origin and the path, with no query and no fragment. A page of
+// a sign-in carries a session code and a tab id there, and the log holds no code of anyone's.
+func pageForLog(page string) string {
+	if i := strings.IndexAny(page, "?#"); i >= 0 {
+		page = page[:i]
+	}
+	return cut(page, 512)
+}
+
 func cut(s string, n int) string {
 	if len(s) <= n {
 		return s

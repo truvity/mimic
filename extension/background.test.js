@@ -140,3 +140,43 @@ test("after a failed refresh, even a listed page falls through", async () => {
   const answer = await w.message({ kind: "get", publicKey: {} }, { tab: { id: 1 }, frameId: 0, url: `https://${HUB}/realms/hub/login` });
   same(answer, { fallthrough: true });
 });
+
+const optionsPage = { id: "ext-id", url: "chrome-extension://ext-id/options.html", tab: { id: 7 }, frameId: 0 };
+
+test("the options page, which opens in a tab, may ask for a refresh; a page's script and another extension may not", async () => {
+  const w = worker({ net: allowList([hubEntry]), granted: hubGranted });
+  const r = await w.message({ refresh: true }, optionsPage);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(w.registered.size, 2);
+  const w2 = worker({ net: allowList([hubEntry]), granted: hubGranted });
+  const from = {
+    "a page's content script": { id: "ext-id", tab: { id: 1 }, frameId: 0, url: `https://${HUB}/realms/hub/login` },
+    "a page that spoofs the options page in its query": { id: "ext-id", tab: { id: 1 }, frameId: 0, url: `https://${HUB}/?chrome-extension://ext-id/options.html` },
+    "another extension": { ...optionsPage, id: "other-id" },
+    "the options page's URL on another extension": { ...optionsPage, url: "chrome-extension://other-id/options.html" },
+    "no sender url": { id: "ext-id" },
+  };
+  for (const [name, sender] of Object.entries(from)) {
+    assert.strictEqual(await w2.message({ refresh: true }, sender), undefined, name);
+  }
+  assert.strictEqual(w2.registered.size, 0);
+  assert.strictEqual(w2.calls.length, 0);
+});
+
+test("mimic gets the page's origin and path, never its query or fragment", async () => {
+  let sent;
+  const net = (u, init) => {
+    if (u.endsWith("/passkeys/hosts")) return { status: 200, body: { hosts: [hubEntry] } };
+    sent = { u, body: JSON.parse(init.body) };
+    return { status: 200, body: { id: "x" } };
+  };
+  const w = worker({ net, granted: hubGranted });
+  await w.ctx.refresh();
+  const url = `https://${HUB}/realms/hub/login-actions/authenticate?session_code=SECRET&tab_id=T#frag`;
+  const answer = await w.message({ kind: "create", publicKey: { rp: {} } }, { tab: { id: 1 }, frameId: 0, url });
+  same(answer, { credential: { id: "x" } });
+  assert.strictEqual(sent.u, "https://mimic.example/passkeys/create");
+  assert.strictEqual(sent.body.url, `https://${HUB}/realms/hub/login-actions/authenticate`);
+  assert.strictEqual(sent.body.origin, `https://${HUB}`);
+  assert.doesNotMatch(JSON.stringify(sent), /SECRET|frag/);
+});

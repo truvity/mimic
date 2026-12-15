@@ -243,6 +243,12 @@ func Config(t testing.TB, publicURL, sluisIssuer string) *mimic.Config {
 // Start starts mimic with the test config, which edit may change first, beside a new fake stable sluis.
 func Start(t testing.TB, edit func(*mimic.Config)) *Mimic {
 	t.Helper()
+	return StartWith(t, edit, mimic.Options{})
+}
+
+// StartWith is Start with the options of the server, such as a logger that a test reads.
+func StartWith(t testing.TB, edit func(*mimic.Config), opts mimic.Options) *Mimic {
+	t.Helper()
 	m := &Mimic{t: t, Sluis: NewSluis(t)}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -253,7 +259,7 @@ func Start(t testing.TB, edit func(*mimic.Config)) *Mimic {
 	if edit != nil {
 		edit(m.Config)
 	}
-	m.Mimic, err = mimic.New(m.Config, mimic.Options{})
+	m.Mimic, err = mimic.New(m.Config, opts)
 	if err != nil {
 		_ = ln.Close()
 		t.Fatalf("mimic.New: %v", err)

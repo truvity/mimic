@@ -30,7 +30,7 @@ There are three refusals in a row:
 - mimic's host check;
 - mimic's check of the page URL.
 
-The worker takes the page's URL from the browser, never from the page.
+The worker takes the page's URL from the browser, never from the page, and sends mimic its origin and path only: no query and no fragment, which carry a sign-in's session code and tab id. mimic logs the same. The refresh message of the options page is taken only from the extension's own options page (its sender id and URL), which opens in a tab like any page.
 
 ## A person's install
 
