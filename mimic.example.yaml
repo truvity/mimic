@@ -41,5 +41,5 @@ passkeys:
   hosts:
     - host: localhost
     - host: idp.devel-test.example.com
-    - host: idp.devel.example.com
+    - host: idp.devel.truvity.xyz
       paths: [/realms/hub-example/]

@@ -1,0 +1,26 @@
+{
+  "comment": "The cases that the Go side (config.go, passkey.go) and the extension (extension/policy.js) both pass. A change of the policy changes this table, and then both sides.",
+  "hosts": [
+    {"host": "localhost", "ok": true},
+    {"host": "idp.devel.truvity.xyz", "ok": true},
+    {"host": "devel.truvity.xyz", "ok": true},
+    {"host": "a.b.devel.truvity.xyz", "ok": true},
+    {"host": "idp.devel-test.example.com", "ok": true},
+    {"host": "rp-test.example", "ok": true},
+    {"host": "github.com", "ok": false},
+    {"host": "idp.example.com", "ok": false},
+    {"host": "idp.stage.truvity.xyz", "ok": false},
+    {"host": "truvity.xyz", "ok": false},
+    {"host": "xdevel.truvity.xyz", "ok": false},
+    {"host": "devel.truvity.xyz.evil.example", "ok": false},
+    {"host": "evil-devel.truvity.xyz", "ok": false},
+    {"host": "test.example", "ok": false},
+    {"host": "-test.example", "ok": false},
+    {"host": "*.devel.truvity.xyz", "ok": false},
+    {"host": "idp.devel.truvity.xyz:8443", "ok": false},
+    {"host": "https://idp.devel.truvity.xyz", "ok": false},
+    {"host": "IDP.devel.truvity.xyz", "ok": false},
+    {"host": "127.0.0.1", "ok": false},
+    {"host": "example", "ok": false}
+  ]
+}

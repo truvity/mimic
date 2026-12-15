@@ -1,8 +1,52 @@
 const input = document.getElementById("mimic");
 const status = document.getElementById("status");
+const list = document.getElementById("hosts");
 chrome.storage.local.get("mimic").then((s) => { input.value = s.mimic || ""; });
+
+const describe = (h) => h.host + (h.paths && h.paths.length ? " " + h.paths.join(" ") : "");
+
+// show lists the allow-list: each host the extension may take over, with the button that grants it, and each host that
+// the policy refused.
+function show(r) {
+  list.replaceChildren();
+  if (!r || !r.ok) {
+    status.textContent = `Not read: ${r ? r.why : "no answer"}`;
+    return;
+  }
+  status.textContent = r.hosts.length ? "mimic's allow-list:" : "mimic's allow-list holds no host this extension may take over.";
+  for (const h of r.hosts) {
+    const li = document.createElement("li");
+    if (h.host === "localhost") {
+      // localhost is a required permission: nothing to grant or take back.
+      li.append(describe(h));
+      list.append(li);
+      continue;
+    }
+    li.append(describe(h) + (h.granted ? ": granted " : ": not granted "));
+    const b = document.createElement("button");
+    b.textContent = h.granted ? "Take back" : "Grant";
+    // permissions.request needs the click itself, so it is called here and not after the allow-list is read.
+    b.addEventListener("click", async () => {
+      const origins = originsOf(h.host);
+      if (h.granted) await chrome.permissions.remove({ origins });
+      else await chrome.permissions.request({ origins });
+      read();
+    });
+    li.append(b);
+    list.append(li);
+  }
+  for (const host of r.refused || []) {
+    const li = document.createElement("li");
+    li.textContent = `${host}: refused, not a host of development`;
+    list.append(li);
+  }
+}
+
+async function read() {
+  show(await chrome.runtime.sendMessage({ refresh: true }));
+}
+
 document.getElementById("save").addEventListener("click", async () => {
   await chrome.storage.local.set({ mimic: input.value.trim() });
-  const r = await chrome.runtime.sendMessage({ refresh: true });
-  status.textContent = r && r.ok ? `Allowed hosts: ${r.hosts.map((h) => h.host + (h.paths ? " " + h.paths.join(" ") : "")).join(", ")}` : `Not read: ${r ? r.why : "no answer"}`;
+  await read();
 });

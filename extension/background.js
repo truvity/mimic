@@ -3,6 +3,9 @@
 // forwards each WebAuthn call to mimic under the person's or the CI job's mimic session. It holds no keys: mimic makes
 // every credential and signs every answer, and audits each one.
 
+// The policy: the suffix list of hosts, and what to ask the person to grant.
+importScripts("policy.js");
+
 // mimic's base URL: config.json beside this file (written by a CI job before it loads the extension) wins over the
 // value of the options page.
 async function mimicURL() {
@@ -24,19 +27,27 @@ async function hostsNow() {
   return s.hosts || [];
 }
 
-// refresh reads the allow-list and registers the two content scripts on its hosts.
+// refresh reads the allow-list and registers the two content scripts on the hosts that the policy takes and the person
+// has granted. A host outside the suffix list is dropped whatever mimic says; a host that the person has not yet
+// granted is listed, as not granted, and gets no script (the options page asks for it).
 async function refresh() {
   const base = await mimicURL();
   if (!base) return { ok: false, why: "no mimic URL: set it on the options page" };
   const r = await fetch(base + "/passkeys/hosts", { credentials: "include" });
   if (!r.ok) return { ok: false, why: `mimic answered ${r.status} for its allow-list` };
-  const hosts = (await r.json()).hosts || [];
-  await chrome.storage.session.set({ hosts });
-  const matches = [];
-  for (const h of hosts) {
-    if (h.host === "localhost") matches.push("http://localhost/*", "https://localhost/*");
-    else matches.push(`https://${h.host}/*`);
+  const listed = (await r.json()).hosts || [];
+  const hosts = [];
+  const refused = [];
+  for (const h of listed) {
+    if (!h || !hostOK(h.host)) {
+      refused.push(String(h && h.host));
+      continue;
+    }
+    hosts.push({ ...h, granted: await chrome.permissions.contains({ origins: originsOf(h.host) }) });
   }
+  const granted = hosts.filter((h) => h.granted);
+  await chrome.storage.session.set({ hosts: granted });
+  const matches = granted.flatMap((h) => originsOf(h.host));
   try {
     await chrome.scripting.unregisterContentScripts({ ids: ["mimic-page", "mimic-bridge"] });
   } catch (e) {
@@ -48,7 +59,7 @@ async function refresh() {
       { id: "mimic-bridge", matches, js: ["bridge.js"], runAt: "document_start" },
     ]);
   }
-  return { ok: true, hosts };
+  return { ok: true, hosts, refused };
 }
 
 // allowed applies the allow-list to the page that sent a call, as mimic does again on its side.
@@ -61,7 +72,7 @@ function allowed(hosts, pageURL) {
   }
   if (u.protocol !== "https:" && !(u.protocol === "http:" && u.hostname === "localhost")) return false;
   const h = hosts.find((x) => x.host === u.hostname);
-  if (!h) return false;
+  if (!h || !hostOK(h.host)) return false;
   if (!h.paths || !h.paths.length) return true;
   const p = u.pathname;
   if (p.includes("/../") || p.includes("/./")) return false;
@@ -70,6 +81,9 @@ function allowed(hosts, pageURL) {
 
 chrome.runtime.onInstalled.addListener(() => { refresh(); });
 chrome.runtime.onStartup.addListener(() => { refresh(); });
+// A host the person grants or takes back on the options page, or in the browser's own settings, changes the scripts.
+chrome.permissions.onAdded.addListener(() => { refresh(); });
+chrome.permissions.onRemoved.addListener(() => { refresh(); });
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.refresh && !sender.tab) {
