@@ -22,5 +22,24 @@
     {"host": "IDP.devel.truvity.xyz", "ok": false},
     {"host": "127.0.0.1", "ok": false},
     {"host": "example", "ok": false}
+  ],
+  "entries": [
+    {"entry": {"host": "localhost", "whole_host": true}, "ok": true},
+    {"entry": {"host": "rp-test.example", "whole_host": true}, "ok": true},
+    {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["/realms/hub/"]}, "ok": true},
+    {"entry": {"host": "rp-test.example", "paths": ["/realms/hub/", "/realms/b/"]}, "ok": true},
+    {"entry": {"host": "idp.devel.truvity.xyz"}, "ok": false},
+    {"entry": {"host": "idp.devel.truvity.xyz", "paths": []}, "ok": false},
+    {"entry": {"host": "rp-test.example"}, "ok": false},
+    {"entry": {"host": "localhost"}, "ok": false},
+    {"entry": {"host": "idp.devel.truvity.xyz", "whole_host": true}, "ok": false},
+    {"entry": {"host": "github.com", "whole_host": true}, "ok": false},
+    {"entry": {"host": "rp-test.example", "whole_host": true, "paths": ["/realms/hub/"]}, "ok": false},
+    {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["/realms/hub"]}, "ok": false},
+    {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["realms/"]}, "ok": false},
+    {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["/realms/../"]}, "ok": false},
+    {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["/realms/./"]}, "ok": false},
+    {"entry": {"host": "idp.devel.truvity.xyz", "paths": ["/realms/hub/", "/realms/hub/"]}, "ok": false},
+    {"entry": {"host": "github.com", "paths": ["/realms/hub/"]}, "ok": false}
   ]
 }

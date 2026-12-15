@@ -58,12 +58,15 @@ type Passkeys struct {
 	Hosts []PasskeyHost `yaml:"hosts"`
 }
 
-// PasskeyHost is one entry of the allow-list. A host with no Paths is allowed whole, as a `-test` host or localhost
-// is (ADR 0057). A host with Paths is allowed only for pages under one of them, such as /realms/<realm>/: a primary
-// host of development whose listed realms are the only ones there that keep passkeys (the amendment of ADR 0057).
+// PasskeyHost is one entry of the allow-list. It names its pages in one of two ways, and one only:
+//   - Paths: the host is allowed only for pages under one of them, such as /realms/<realm>/. This is a primary host of
+//     development whose listed realms are the only ones there that keep passkeys (the amendment of ADR 0057).
+//   - WholeHost: the host is allowed for every page. It is allowed only for localhost and a `-test` host, which only
+//     tests use. An entry that has neither is refused, so an empty or missing paths list never means "the whole host".
 type PasskeyHost struct {
-	Host  string   `yaml:"host"`
-	Paths []string `yaml:"paths"`
+	Host      string   `yaml:"host" json:"host"`
+	Paths     []string `yaml:"paths" json:"paths"`
+	WholeHost bool     `yaml:"whole_host" json:"whole_host"`
 }
 
 // Mail is where mimic reads the mail that its tenants' test domains receive: the HTTP API of the Mailpit that is the
@@ -252,6 +255,14 @@ func (p *Passkeys) check() []error {
 			bad("%s.host: %q is listed twice", at, h.Host)
 		}
 		seen[h.Host] = true
+		switch {
+		case h.WholeHost && len(h.Paths) > 0:
+			bad("%s: whole_host and paths are two ways to name the pages; give one", at)
+		case h.WholeHost && !isTestHost(h.Host):
+			bad("%s.whole_host: %q is not localhost or a `-test` host; list the paths of the pages instead", at, h.Host)
+		case !h.WholeHost && len(h.Paths) == 0:
+			bad("%s: give paths, or whole_host: true for localhost or a `-test` host (no paths never means the whole host)", at)
+		}
 		paths := map[string]bool{}
 		for _, x := range h.Paths {
 			if !passkeyPathRE.MatchString(x) || strings.Contains(x, "/../") || strings.Contains(x, "/./") || paths[x] {

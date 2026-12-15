@@ -19,7 +19,7 @@ var passkeyPage = template.Must(template.New("passkeys").Parse(mailPageHead + `<
 <p>mimic signs only for these hosts:</p>
 <ul>
 {{- range .Hosts}}
-<li>{{.Host}}{{if .Paths}}, under {{range $i, $p := .Paths}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}</li>
+<li>{{.Host}}{{if .WholeHost}}, every page{{else}}, under {{range $i, $p := .Paths}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}</li>
 {{- end}}
 </ul>
 {{- if .Plug}}

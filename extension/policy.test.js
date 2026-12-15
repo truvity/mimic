@@ -15,3 +15,7 @@ test("what is asked of the person is the host and nothing wider", () => {
   assert.deepStrictEqual(policy.originsOf("idp.devel.truvity.xyz"), ["https://idp.devel.truvity.xyz/*"]);
   assert.deepStrictEqual(policy.originsOf("localhost"), ["http://localhost/*", "https://localhost/*"]);
 });
+
+test("an entry names its pages one way, and no paths never means the whole host", () => {
+  for (const c of table.entries) assert.strictEqual(policy.entryOK(c.entry), c.ok, JSON.stringify(c.entry));
+});

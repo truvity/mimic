@@ -202,8 +202,9 @@ Point a realm's SMTP at the installation's Mailpit, with a sender at the tenant'
 mimic holds virtual passkey keychains for its test identities ([0057](https://github.com/truvity/sluis/blob/main/docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md), "Virtual passkey keychains"): one keychain per tenant and fixed identity. A keychain holds WebAuthn credentials, each an ES256 key pair made by mimic at registration. The private key is kept only sealed, under a key derived from `keys.secret`, and no API or page returns it. mimic answers a registration with attestation `none` and its own AAGUID, a marker and never a control. The keychains are on when the config has `passkeys`, and they are kept in memory: a restart empties them, so a CI run registers its passkeys afresh. The durable store of 0057 is a later step.
 
 **The allow-list.** `passkeys.hosts` holds the exact hosts mimic signs for, each the relying party id of its own pages. A host must also be on the suffix list (`passkeyHostSuffixes` in `config.go`): `localhost`, a `-test` host (a label that ends in `-test`), or a host of `devel.truvity.xyz`. `mimic check` refuses any other host, and so does the extension, which holds the same list in `extension/policy.js`; a test holds the two to one table, `testdata/passkey-policy.json`.
-- An entry with no `paths` is allowed whole: a `-test` host, or `localhost`.
+- An entry with `whole_host: true` is allowed for every page. It is allowed only for `localhost` or a `-test` host.
 - An entry with `paths` is allowed only for pages under one of them. This is a primary host of development whose listed realms are the only ones there that keep passkeys, under the amendment of 0057.
+- An entry with neither is refused by `mimic check`: no `paths` never means the whole host. Nor may an entry have both.
 
 mimic refuses, and logs, each of these:
 - an origin whose host is not listed;
@@ -217,7 +218,7 @@ mimic refuses, and logs, each of these:
 
 | Path | What it does |
 |---|---|
-| `GET /passkeys/hosts` | The allow-list, `{"hosts": [{"host", "paths"}]}`; no session needed |
+| `GET /passkeys/hosts` | The allow-list, `{"hosts": [{"host", "paths", "whole_host"}]}`; no session needed |
 | `POST /<profile>/<tenant>/passkeys/{identity}/plug` | Plugs the identity's keychain into the session: `{"tenant", "identity", "flags", "fail"}` |
 | `GET /passkeys/plug`, `DELETE /passkeys/plug` | The plugged keychain (`404` when none); unplug, `204` |
 | `PUT /passkeys/settings` | `{"flags": {"up", "uv", "be", "bs"}, "fail"}`: the flags of the next answers (default UP and UV), and a failure of the next answer only: `cancel`, `timeout`, `counter_back` or `wrong_rp` |
