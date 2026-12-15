@@ -95,8 +95,15 @@ chrome.runtime.onStartup.addListener(() => { refresh(); });
 chrome.permissions.onAdded.addListener(() => { refresh(); });
 chrome.permissions.onRemoved.addListener(() => { refresh(); });
 
+// fromOptionsPage says whether a message comes from this extension's own options page. The options page opens in a tab,
+// so a sender with a tab is no sign of a page's content script: the sender's id and URL are.
+function fromOptionsPage(sender) {
+  return sender.id === chrome.runtime.id && typeof sender.url === "string" && sender.url.split(/[?#]/)[0] === chrome.runtime.getURL("options.html");
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg && msg.refresh && !sender.tab) {
+  if (msg && msg.refresh) {
+    if (!fromOptionsPage(sender)) return false;
     refresh().then(reply, (e) => reply({ ok: false, why: String(e) }));
     return true;
   }
@@ -113,7 +120,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ origin: new URL(sender.url).origin, url: sender.url, publicKey: msg.publicKey }),
+      // The page as mimic may log it: origin and path. The query and the fragment of a sign-in page carry its session
+      // code and tab id, and mimic needs neither.
+      body: JSON.stringify({ origin: new URL(sender.url).origin, url: new URL(sender.url).origin + rawPathOf(sender.url), publicKey: msg.publicKey }),
     });
     let body = {};
     try {
