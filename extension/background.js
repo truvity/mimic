@@ -39,7 +39,7 @@ async function refresh() {
   const hosts = [];
   const refused = [];
   for (const h of listed) {
-    if (!h || !hostOK(h.host)) {
+    if (!entryOK(h)) {
       refused.push(String(h && h.host));
       continue;
     }
@@ -72,8 +72,8 @@ function allowed(hosts, pageURL) {
   }
   if (u.protocol !== "https:" && !(u.protocol === "http:" && u.hostname === "localhost")) return false;
   const h = hosts.find((x) => x.host === u.hostname);
-  if (!h || !hostOK(h.host)) return false;
-  if (!h.paths || !h.paths.length) return true;
+  if (!h || !entryOK(h)) return false;
+  if (h.whole_host === true) return true;
   const p = u.pathname;
   if (p.includes("/../") || p.includes("/./")) return false;
   return h.paths.some((x) => p.startsWith(x));

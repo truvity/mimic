@@ -123,7 +123,7 @@ func (pk *passkeys) allowed(origin, page string) (string, error) {
 	if err != nil || p.Scheme+"://"+p.Host != origin || p.User != nil {
 		return "", errors.New("page: a URL of the origin")
 	}
-	if len(e.Paths) > 0 {
+	if !e.WholeHost {
 		path := p.EscapedPath()
 		if strings.Contains(path, "/../") || strings.Contains(path, "/./") ||
 			!slices.ContainsFunc(e.Paths, func(x string) bool { return strings.HasPrefix(path, x) }) {
@@ -615,8 +615,9 @@ func (s *Server) handlePKHosts(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	type host struct {
-		Host  string   `json:"host"`
-		Paths []string `json:"paths,omitempty"`
+		Host      string   `json:"host"`
+		Paths     []string `json:"paths,omitempty"`
+		WholeHost bool     `json:"whole_host,omitempty"`
 	}
 	out := make([]host, 0, len(s.pk.cfg.Hosts))
 	for _, h := range s.pk.cfg.Hosts {

@@ -29,10 +29,26 @@ function hostOK(h) {
   return isTestHost(h) || HOST_SUFFIXES.some((s) => h === s || h.endsWith("." + s));
 }
 
+// pathOK says whether x is a path of an entry: it starts and ends with /, and holds no empty, `.` or `..` segment.
+function pathOK(x) {
+  return typeof x === "string" && /^\/([A-Za-z0-9._~-]+\/)+$/.test(x) && !x.includes("/../") && !x.includes("/./");
+}
+
+// entryOK says whether an entry of mimic's allow-list is one the extension may take: a host of the list, and its pages
+// named in one way. `whole_host` is for localhost and `-test` hosts only; an entry with neither it nor paths is
+// refused, so that an empty list never means the whole host (the Go side's Passkeys.check says the same).
+function entryOK(h) {
+  if (!h || !hostOK(h.host)) return false;
+  const paths = h.paths || [];
+  if (!Array.isArray(paths) || !paths.every(pathOK) || new Set(paths).size !== paths.length) return false;
+  if (h.whole_host === true) return paths.length === 0 && isTestHost(h.host);
+  return paths.length > 0;
+}
+
 // originsOf is the match patterns to ask the person for, to take over a host.
 function originsOf(host) {
   if (host === "localhost") return ["http://localhost/*", "https://localhost/*"];
   return [`https://${host}/*`];
 }
 
-if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, isTestHost, hostOK, originsOf };
+if (typeof module !== "undefined") module.exports = { HOST_SUFFIXES, isTestHost, hostOK, pathOK, entryOK, originsOf };

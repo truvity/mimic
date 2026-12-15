@@ -13,6 +13,10 @@ type policyTable struct {
 		Host string `json:"host"`
 		OK   bool   `json:"ok"`
 	} `json:"hosts"`
+	Entries []struct {
+		Entry PasskeyHost `json:"entry"`
+		OK    bool        `json:"ok"`
+	} `json:"entries"`
 }
 
 func readPolicyTable(t *testing.T) policyTable {
@@ -32,6 +36,15 @@ func TestThePasskeyHostSuffixListTakesTheTableAndNoOtherHost(t *testing.T) {
 	for _, c := range readPolicyTable(t).Hosts {
 		if err := checkPasskeyHost(c.Host); (err == nil) != c.OK {
 			t.Errorf("host %q: error %v, want accepted=%v", c.Host, err, c.OK)
+		}
+	}
+}
+
+func TestAnEntryNamesItsPagesOneWayAndNoPathsNeverMeansTheWholeHost(t *testing.T) {
+	for _, c := range readPolicyTable(t).Entries {
+		errs := (&Passkeys{Hosts: []PasskeyHost{c.Entry}}).check()
+		if (len(errs) == 0) != c.OK {
+			t.Errorf("entry %+v: errors %v, want accepted=%v", c.Entry, errs, c.OK)
 		}
 	}
 }

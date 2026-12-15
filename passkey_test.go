@@ -31,8 +31,8 @@ var actAsB = mimic.DefaultActAs("example-b")
 
 func withPasskeys(c *mimic.Config) {
 	c.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{
-		{Host: rpHost},
-		{Host: "localhost"},
+		{Host: rpHost, WholeHost: true},
+		{Host: "localhost", WholeHost: true},
 		{Host: hubHost, Paths: []string{"/realms/hub/"}},
 	}}
 }
@@ -338,6 +338,13 @@ func TestOnlyTheAllowListAndItsPathsAreSignedFor(t *testing.T) {
 	if st != http.StatusOK || len(out["hosts"].([]any)) != 3 {
 		t.Fatalf("hosts: %d %v", st, out)
 	}
+	for _, h := range out["hosts"].([]any) {
+		e := h.(map[string]any)
+		whole := e["whole_host"] == true
+		if whole != (e["host"] != hubHost) || (e["paths"] != nil) == whole {
+			t.Errorf("the allow-list names its pages one way per host: %v", e)
+		}
+	}
 }
 
 func TestNoKeychainNoActAsNoSignature(t *testing.T) {
@@ -511,6 +518,28 @@ func TestTheConfigRefusesAWildcardOrAnAddress(t *testing.T) {
 		m.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}
 		if err := m.Check(); err == nil {
 			t.Errorf("%+v: accepted", h)
+		}
+	}
+	// No paths never means the whole host: an entry names its paths or says whole_host, and only a test host may.
+	for _, h := range []mimic.PasskeyHost{
+		{Host: hubHost}, {Host: hubHost, Paths: []string{}}, {Host: rpHost}, {Host: "localhost"},
+		{Host: hubHost, WholeHost: true}, {Host: "github.com", WholeHost: true},
+		{Host: rpHost, WholeHost: true, Paths: []string{"/realms/hub/"}},
+	} {
+		m := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
+		m.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}
+		if err := m.Check(); err == nil {
+			t.Errorf("%+v: accepted", h)
+		}
+	}
+	for _, h := range []mimic.PasskeyHost{
+		{Host: hubHost, Paths: []string{"/realms/hub/"}}, {Host: rpHost, WholeHost: true}, {Host: "localhost", WholeHost: true},
+		{Host: rpHost, Paths: []string{"/realms/hub/"}},
+	} {
+		m := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
+		m.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}
+		if err := m.Check(); err != nil {
+			t.Errorf("%+v: refused: %v", h, err)
 		}
 	}
 	m := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")

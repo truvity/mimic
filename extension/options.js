@@ -3,7 +3,7 @@ const status = document.getElementById("status");
 const list = document.getElementById("hosts");
 chrome.storage.local.get("mimic").then((s) => { input.value = s.mimic || ""; });
 
-const describe = (h) => h.host + (h.paths && h.paths.length ? " " + h.paths.join(" ") : "");
+const describe = (h) => h.host + (h.whole_host ? " (every page)" : " " + (h.paths || []).join(" "));
 
 // show lists the allow-list: each host the extension may take over, with the button that grants it, and each host that
 // the policy refused.
@@ -37,7 +37,7 @@ function show(r) {
   }
   for (const host of r.refused || []) {
     const li = document.createElement("li");
-    li.textContent = `${host}: refused, not a host of development`;
+    li.textContent = `${host}: refused: not a host or an entry the extension may take`;
     list.append(li);
   }
 }
