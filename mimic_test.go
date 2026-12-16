@@ -1,6 +1,7 @@
 package mimic_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -349,6 +351,182 @@ func TestTheActAsGroupDecidesWhoMayUseATenant(t *testing.T) {
 		m := mimictest.Start(t, func(c *mimic.Config) { c.Tenants[0].Identities = c.Tenants[0].Identities[:1] })
 		if c := newRP(t, m, "entra", "example-a").signIn(m.HandOff("person-1", []string{actA}), ""); c["name"] != "Alice Example" {
 			t.Fatalf("name %v", c["name"])
+		}
+	})
+}
+
+// act_as_any is the tenant's choice to admit every caller that passed the door. Without it, the tenant's group is
+// still required.
+func TestActAsAnyAdmitsAnyCallerOfTheDoor(t *testing.T) {
+	var logs bytes.Buffer
+	m := mimictest.StartWith(t, func(c *mimic.Config) { c.Tenants[0].ActAsAny = true },
+		mimic.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	a := newRP(t, m, "entra", "example-a")
+	b := newRP(t, m, "google", "example-b")
+	for _, tc := range []struct {
+		name    string
+		rp      *rp
+		hint    string
+		groups  []string
+		allowed bool
+	}{
+		{"unset, no groups: refused as today", b, "alice", []string{}, false},
+		{"unset, another tenant's group: refused as today", b, "alice", []string{actA}, false},
+		{"unset, the tenant's group: admitted as today", b, "alice", []string{actB}, true},
+		{"act_as_any, no groups: admitted", a, "alice", []string{}, true},
+		{"act_as_any, another tenant's group: admitted", a, "alice", []string{actB}, true},
+		{"act_as_any, the default group: admitted", a, "alice", []string{actA}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := tc.rp.authorize(m.HandOff("person-1", tc.groups), func(q url.Values) { q.Set("login_hint", tc.hint) })
+			switch {
+			case tc.allowed && (q.Get("error") != "" || q.Get("code") == ""):
+				t.Fatalf("refused: %v", q)
+			case !tc.allowed && (q.Get("error") != "access_denied" || q.Get("code") != ""):
+				t.Fatalf("not refused with access_denied: %v", q)
+			}
+		})
+	}
+	t.Run("the audit log records that the tenant admits any caller", func(t *testing.T) {
+		if c := a.signIn(m.HandOff("person-2", []string{}), "alice"); c["name"] != "Alice Example" {
+			t.Fatalf("name %v", c["name"])
+		}
+		if !strings.Contains(logs.String(), "act_as=any") {
+			t.Fatalf("the audit log does not record that the tenant admits any caller:\n%s", logs.String())
+		}
+	})
+}
+
+// A tenant that admits any caller admits only a caller of the door: a token that fails the door gets no session, and
+// a request with no session gets no code.
+func TestTheDoorStaysClosedWithActAsAny(t *testing.T) {
+	m := mimictest.Start(t, func(c *mimic.Config) {
+		for i := range c.Tenants {
+			c.Tenants[i].ActAsAny = true
+		}
+	})
+	other, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(auth string) int {
+		req, _ := http.NewRequest(http.MethodPost, m.URL+"/session", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	claims := func(edit map[string]any) map[string]any {
+		c := map[string]any{
+			"iss": m.Sluis.Issuer, "sub": "ci", "aud": mimictest.SluisClientID, "groups": []string{},
+			"iat": time.Now().Unix(), "exp": time.Now().Add(5 * time.Minute).Unix(),
+		}
+		for k, v := range edit {
+			c[k] = v
+		}
+		return c
+	}
+	if got := post("Bearer " + m.Sluis.Token("ci", []string{}, mimictest.SluisClientID, "at+jwt", nil)); got != http.StatusNoContent {
+		t.Fatalf("a valid token was refused: %d", got)
+	}
+	for name, auth := range map[string]string{ //nolint:gosec // test vectors of bad tokens, no credential
+		"no token":         "",
+		"an empty token":   "Bearer ",
+		"not a token":      "Bearer not-a-token",
+		"another audience": "Bearer " + m.Sluis.Token("ci", []string{}, "another-client", "at+jwt", nil),
+		"another issuer": "Bearer " + m.Sluis.Token("ci", []string{}, mimictest.SluisClientID, "at+jwt",
+			map[string]any{"iss": "https://sluis.example.org"}),
+		"an expired token": "Bearer " + m.Sluis.Token("ci", []string{}, mimictest.SluisClientID, "at+jwt",
+			map[string]any{"iat": time.Now().Add(-2 * time.Hour).Unix(), "exp": time.Now().Add(-time.Hour).Unix()}),
+		"another key": "Bearer " + mimictest.Sign(t, other, jose.ES384, mimictest.SluisKID, "at+jwt", claims(nil)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := post(auth); got != http.StatusUnauthorized {
+				t.Fatalf("answered %d, not 401", got)
+			}
+		})
+	}
+	t.Run("no session, no code", func(t *testing.T) {
+		a := newRP(t, m, "entra", "example-a")
+		q := a.authorize(m.Browser(), func(q url.Values) { q.Set("login_hint", "alice"); q.Set("prompt", "none") })
+		if q.Get("error") != "login_required" || q.Get("code") != "" {
+			t.Fatalf("not refused with login_required: %v", q)
+		}
+	})
+}
+
+// A tenant names a group or admits any caller, never both: the config says which, so it is refused at load.
+func TestActAsAndActAsAnyExcludeEachOther(t *testing.T) {
+	const doc = `
+environment: devel
+public_url: https://mimic.devel.example.com
+keys: {signing: "file:/run/mimic/signing.pem", secret: "env:MIMIC_SECRET"}
+sluis: {issuer: "https://sluis.example.com", client_id: mimic}
+tenants:
+  - name: example-a
+    profile: entra
+    domain: example-a.test
+    %s
+    clients: [{id: idp-staff-example-a, redirect_uris: ["https://idp.devel.example.com/realms/staff-example-a/broker/mimic/endpoint"]}]
+    identities: [{username: alice, name: Alice Example, groups: [staff]}]
+`
+	parse := func(extra string) (*mimic.Config, error) {
+		return mimic.ParseConfig([]byte(strings.Replace(doc, "%s", extra, 1)))
+	}
+	for name, tc := range map[string]struct {
+		extra   string
+		wantErr string
+		any     bool
+		actAs   string
+	}{
+		"neither: the default group": {extra: "", actAs: actA},
+		"a group":                    {extra: "act_as: devel:testers:mimic:act-as", actAs: "devel:testers:mimic:act-as"},
+		"any: no group is defaulted": {extra: "act_as_any: true", any: true},
+		"any: false is the default":  {extra: "act_as_any: false", actAs: actA},
+		"both":                       {extra: "act_as: devel:testers:mimic:act-as\n    act_as_any: true", wantErr: "act_as_any: excludes act_as"},
+		"any with a bad group":       {extra: "act_as: no\n    act_as_any: true", wantErr: "act_as_any: excludes act_as"},
+		"any with a non-boolean":     {extra: "act_as_any: yes please", wantErr: "unmarshal"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := parse(tc.extra)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("want an error with %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Tenants[0]; got.ActAsAny != tc.any || got.ActAs != tc.actAs {
+				t.Fatalf("act_as %q, act_as_any %v", got.ActAs, got.ActAsAny)
+			}
+		})
+	}
+	t.Run("mimic does not start with both", func(t *testing.T) {
+		c := mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
+		c.Tenants[0].ActAs, c.Tenants[0].ActAsAny = actA, true
+		if _, err := mimic.New(c, mimic.Options{}); err == nil || !strings.Contains(err.Error(), "act_as_any") {
+			t.Fatalf("started with both: %v", err)
+		}
+	})
+	t.Run("a mail domain is shared only by tenants that admit the same callers", func(t *testing.T) {
+		c := mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
+		c.Tenants[1].MailDomain, c.Tenants[1].ActAsAny = "example-a.test", true
+		if err := c.Check(); err == nil {
+			t.Fatalf("a mail domain was shared by a tenant of a group and a tenant of any caller")
+		}
+		c = mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
+		c.Tenants[0].ActAsAny, c.Tenants[1].ActAsAny = true, true
+		c.Tenants[1].MailDomain = "example-a.test"
+		if err := c.Check(); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

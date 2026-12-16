@@ -119,8 +119,13 @@ type Tenant struct {
 	// MailDomain is the test domain of the identities' mailboxes, under .test or .example; default Domain. Two
 	// tenants may share one only when they share the act-as group, so a mailbox never shows mail to another group.
 	MailDomain string `yaml:"mail_domain"`
-	// ActAs is the sluis group whose holders may use this tenant's identities; default DefaultActAs(Name).
-	ActAs      string     `yaml:"act_as"`
+	// ActAs is the sluis group whose holders may use this tenant's identities; default DefaultActAs(Name). It is empty,
+	// and stays empty, when ActAsAny is set.
+	ActAs string `yaml:"act_as"`
+	// ActAsAny admits every caller that holds a session, whatever its groups, to this tenant's identities. The door
+	// is unchanged: a session still needs a valid token of the stable sluis for mimic's audience. It excludes ActAs,
+	// and it is off by default, so a tenant that sets neither keeps the default group.
+	ActAsAny   bool       `yaml:"act_as_any"`
 	Clients    []Client   `yaml:"clients"`
 	Identities []Identity `yaml:"identities"`
 }
@@ -145,6 +150,22 @@ type Identity struct {
 
 // Issuer is the path of a tenant's issuer under the public URL.
 func (t *Tenant) path() string { return "/" + t.Profile + "/" + t.Name }
+
+// mayAct reports whether a session with these groups may use the tenant's identities: any session does when the
+// tenant sets act_as_any, and otherwise only one that holds the tenant's act-as group. Callers have checked the
+// session itself (the door) before they ask.
+func (t *Tenant) mayAct(groups []string) bool {
+	return t.ActAsAny || slices.Contains(groups, t.ActAs)
+}
+
+// actAsLabel names what admits a session to the tenant, for the audit log: the group, or "any" for a tenant that
+// admits every caller of the door.
+func (t *Tenant) actAsLabel() string {
+	if t.ActAsAny {
+		return "any"
+	}
+	return t.ActAs
+}
 
 // LoadConfig reads and checks a config file. Unknown keys are refused.
 func LoadConfig(path string) (*Config, error) {
@@ -226,7 +247,7 @@ func (c *Config) Check() error {
 		}
 		seen[t.path()] = true
 		for j := range c.Tenants[:i] {
-			if o := &c.Tenants[j]; o.MailDomain == t.MailDomain && o.ActAs != t.ActAs {
+			if o := &c.Tenants[j]; o.MailDomain == t.MailDomain && (o.ActAs != t.ActAs || o.ActAsAny != t.ActAsAny) {
 				bad("%s.mail_domain: %s is the mail domain of tenants[%d] too, which has another act_as", at, t.MailDomain, j)
 			}
 		}
@@ -391,11 +412,18 @@ func (t *Tenant) check(at string) []error {
 	if err := checkTestDomain(t.MailDomain); err != nil {
 		bad("mail_domain: %v", err)
 	}
-	if t.ActAs == "" {
-		t.ActAs = DefaultActAs(t.Name)
-	}
-	if !groupRE.MatchString(t.ActAs) {
-		bad("act_as: a group name")
+	switch {
+	case t.ActAsAny && t.ActAs != "":
+		bad("act_as_any: excludes act_as; set one of them")
+	case t.ActAsAny:
+		// No group is checked, so none is defaulted.
+	default:
+		if t.ActAs == "" {
+			t.ActAs = DefaultActAs(t.Name)
+		}
+		if !groupRE.MatchString(t.ActAs) {
+			bad("act_as: a group name")
+		}
 	}
 	if len(t.Clients) == 0 {
 		bad("clients: at least one")

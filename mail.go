@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
@@ -188,7 +187,7 @@ func (t *tenant) apiAccess(w http.ResponseWriter, r *http.Request) (*session, ma
 		mailError(w, http.StatusUnauthorized, "no_session", "no session at mimic: sign in, or hand over a token at POST /session")
 		return nil, mailbox{}, false
 	}
-	if !slices.Contains(ses.Groups, t.cfg.ActAs) {
+	if !t.cfg.mayAct(ses.Groups) {
 		t.s.log.Info("mimic: refused, the subject may not read this tenant's mail", "tenant", t.cfg.path(), "sluis_sub", ses.Sub, "via", ses.Via)
 		mailError(w, http.StatusForbidden, "access_denied", "the subject may not act as an identity of this tenant")
 		return nil, mailbox{}, false
@@ -436,7 +435,7 @@ func (t *tenant) pageAccess(w http.ResponseWriter, r *http.Request, one bool) (*
 		}
 		return nil, mailbox{}, false
 	}
-	if !slices.Contains(ses.Groups, t.cfg.ActAs) {
+	if !t.cfg.mayAct(ses.Groups) {
 		t.s.log.Info("mimic: refused, the subject may not read this tenant's mail", "tenant", t.cfg.path(), "sluis_sub", ses.Sub, "via", ses.Via)
 		http.Error(w, "you may not act as an identity of this tenant", http.StatusForbidden)
 		return nil, mailbox{}, false
