@@ -17,6 +17,11 @@ follow [Semantic Versioning](https://semver.org/).
   The keychains are kept in memory; a durable store follows. Not breaking: without `passkeys` mimic is as before, and
   the new routes answer `501 passkeys_off`.
 
+- **`tenants[].act_as_any`**, an explicit way for a tenant to admit every caller that passed the door (a valid token of the
+  stable sluis for mimic's audience), with no per-tenant group checked. It excludes `act_as`: a config that sets both is
+  refused at load. Not breaking: it is off by default, and a tenant that sets neither keeps the default group. The
+  `mimic: code issued` log line gains `act_as`, the tenant's group or `any`.
+
 ### Moved from sluis
 
 - **mimic is its own repository.** It moved from `tools/mimic` of [sluis](https://github.com/truvity/sluis) at commit

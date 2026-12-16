@@ -18,7 +18,9 @@ tenants:
     profile: entra
     domain: example-a.test             # under .test or .example only
     # mail_domain defaults to domain: the identities' mailboxes are <email>@<mail_domain>
-    # act_as defaults to devel:shared:keycloak:example-a:act-as
+    # act_as defaults to devel:shared:keycloak:example-a:act-as: only a caller that holds the group may use the identities.
+    # act_as_any: true admits every caller that passed the door (a valid sluis token for mimic's audience) instead, and
+    # checks no group; it excludes act_as. Example-b below uses it.
     clients:
       - id: idp-staff-example-a
         redirect_uris: [https://idp.devel.example.com/realms/staff-example-a/broker/mimic-entra-example-a/endpoint]
@@ -29,6 +31,7 @@ tenants:
   - name: example-b
     profile: google
     domain: example-b.test
+    act_as_any: true
     clients:
       - id: idp-staff-example-b
         redirect_uris: [https://idp.devel.example.com/realms/staff-example-b/broker/mimic-google-example-b/endpoint]
