@@ -164,7 +164,7 @@ func (t *tenant) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?"+url.Values{"next": {r.URL.RequestURI()}}.Encode(), http.StatusSeeOther)
 		return
 	}
-	if !t.cfg.mayAct(ses.Groups) {
+	if !t.cfg.maySignIn(ses.Groups) {
 		t.s.log.Info("mimic: refused, the subject may not act in this tenant", "tenant", t.cfg.path(), "sluis_sub", ses.Sub)
 		fail("access_denied", "the subject may not act as an identity of this tenant")
 		return
@@ -201,7 +201,7 @@ func (t *tenant) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	t.s.codes[code] = g
 	t.s.mu.Unlock()
-	t.s.log.Info("mimic: code issued", "tenant", t.cfg.path(), "identity", id.Username, "sluis_sub", ses.Sub, "via", ses.Via, "act_as", t.cfg.actAsLabel())
+	t.s.log.Info("mimic: code issued", "tenant", t.cfg.path(), "identity", id.Username, "sluis_sub", ses.Sub, "via", ses.Via, "act_as", t.cfg.ActAs)
 	v := url.Values{"code": {code}, "iss": {t.issuer}}
 	if state != "" {
 		v.Set("state", state)
