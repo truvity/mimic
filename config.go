@@ -119,15 +119,18 @@ type Tenant struct {
 	// MailDomain is the test domain of the identities' mailboxes, under .test or .example; default Domain. Two
 	// tenants may share one only when they share the act-as group, so a mailbox never shows mail to another group.
 	MailDomain string `yaml:"mail_domain"`
-	// ActAs is the sluis group whose holders may use this tenant's identities; default DefaultActAs(Name). It is empty,
-	// and stays empty, when ActAsAny is set.
+	// ActAs is the sluis group whose holders may use this tenant's identities; default DefaultActAs(Name). It alone
+	// admits a session to the tenant's sign-in: a code for an identity, which signs it in at the tenant's relying
+	// parties (a staff realm, for example).
 	ActAs string `yaml:"act_as"`
-	// ActAsAny admits every caller that holds a session, whatever its groups, to this tenant's identities. The door
-	// is unchanged: a session still needs a valid token of the stable sluis for mimic's audience. It excludes ActAs,
-	// and it is off by default, so a tenant that sets neither keeps the default group.
-	ActAsAny   bool       `yaml:"act_as_any"`
-	Clients    []Client   `yaml:"clients"`
-	Identities []Identity `yaml:"identities"`
+	// KeychainsForAnyCaller opens the identities' passkey keychains and mailboxes to every caller that holds a
+	// session, whatever its groups: a CI job that registers and signs in with a keychain at a page of the allow-list
+	// and reads the mail. The door is unchanged: a session still needs a valid token of the stable sluis for mimic's
+	// audience. The tenant's sign-in is unchanged too: a code still needs ActAs, so such a caller never signs in at
+	// the tenant's relying parties as one of its identities. Off by default.
+	KeychainsForAnyCaller bool       `yaml:"keychains_for_any_caller"`
+	Clients               []Client   `yaml:"clients"`
+	Identities            []Identity `yaml:"identities"`
 }
 
 // Client is a relying party of a tenant, such as a realm of the group's identity provider.
@@ -151,20 +154,18 @@ type Identity struct {
 // Issuer is the path of a tenant's issuer under the public URL.
 func (t *Tenant) path() string { return "/" + t.Profile + "/" + t.Name }
 
-// mayAct reports whether a session with these groups may use the tenant's identities: any session does when the
-// tenant sets act_as_any, and otherwise only one that holds the tenant's act-as group. Callers have checked the
-// session itself (the door) before they ask.
-func (t *Tenant) mayAct(groups []string) bool {
-	return t.ActAsAny || slices.Contains(groups, t.ActAs)
+// maySignIn reports whether a session with these groups may get a code for the tenant's identities: only one that
+// holds the tenant's act-as group, whatever keychains_for_any_caller says. Callers have checked the session itself
+// (the door) before they ask.
+func (t *Tenant) maySignIn(groups []string) bool {
+	return slices.Contains(groups, t.ActAs)
 }
 
-// actAsLabel names what admits a session to the tenant, for the audit log: the group, or "any" for a tenant that
-// admits every caller of the door.
-func (t *Tenant) actAsLabel() string {
-	if t.ActAsAny {
-		return "any"
-	}
-	return t.ActAs
+// mayUseKeychains reports whether a session with these groups may use the identities' passkey keychains and
+// mailboxes: any session does when the tenant sets keychains_for_any_caller, and otherwise only one that may sign in
+// as them.
+func (t *Tenant) mayUseKeychains(groups []string) bool {
+	return t.KeychainsForAnyCaller || t.maySignIn(groups)
 }
 
 // LoadConfig reads and checks a config file. Unknown keys are refused.
@@ -247,8 +248,8 @@ func (c *Config) Check() error {
 		}
 		seen[t.path()] = true
 		for j := range c.Tenants[:i] {
-			if o := &c.Tenants[j]; o.MailDomain == t.MailDomain && (o.ActAs != t.ActAs || o.ActAsAny != t.ActAsAny) {
-				bad("%s.mail_domain: %s is the mail domain of tenants[%d] too, which has another act_as", at, t.MailDomain, j)
+			if o := &c.Tenants[j]; o.MailDomain == t.MailDomain && (o.ActAs != t.ActAs || o.KeychainsForAnyCaller != t.KeychainsForAnyCaller) {
+				bad("%s.mail_domain: %s is the mail domain of tenants[%d] too, which has another act_as or keychains_for_any_caller", at, t.MailDomain, j)
 			}
 		}
 	}
@@ -412,18 +413,11 @@ func (t *Tenant) check(at string) []error {
 	if err := checkTestDomain(t.MailDomain); err != nil {
 		bad("mail_domain: %v", err)
 	}
-	switch {
-	case t.ActAsAny && t.ActAs != "":
-		bad("act_as_any: excludes act_as; set one of them")
-	case t.ActAsAny:
-		// No group is checked, so none is defaulted.
-	default:
-		if t.ActAs == "" {
-			t.ActAs = DefaultActAs(t.Name)
-		}
-		if !groupRE.MatchString(t.ActAs) {
-			bad("act_as: a group name")
-		}
+	if t.ActAs == "" {
+		t.ActAs = DefaultActAs(t.Name)
+	}
+	if !groupRE.MatchString(t.ActAs) {
+		bad("act_as: a group name")
 	}
 	if len(t.Clients) == 0 {
 		bad("clients: at least one")

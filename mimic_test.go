@@ -355,54 +355,63 @@ func TestTheActAsGroupDecidesWhoMayUseATenant(t *testing.T) {
 	})
 }
 
-// act_as_any is the tenant's choice to admit every caller that passed the door. Without it, the tenant's group is
-// still required.
-func TestActAsAnyAdmitsAnyCallerOfTheDoor(t *testing.T) {
+// keychains_for_any_caller opens a tenant's keychains and mailboxes to every caller of the door, and nothing else: a
+// code for one of its identities still needs the tenant's act-as group, so a CI job that only tests passkeys never
+// signs in at a staff realm that mimic is the upstream of.
+func TestKeychainsForAnyCallerOpensKeychainsAndMailOnly(t *testing.T) {
 	var logs bytes.Buffer
-	m := mimictest.StartWith(t, func(c *mimic.Config) { c.Tenants[0].ActAsAny = true },
-		mimic.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
-	a := newRP(t, m, "entra", "example-a")
-	b := newRP(t, m, "google", "example-b")
-	for _, tc := range []struct {
-		name    string
-		rp      *rp
-		hint    string
-		groups  []string
-		allowed bool
-	}{
-		{"unset, no groups: refused as today", b, "alice", []string{}, false},
-		{"unset, another tenant's group: refused as today", b, "alice", []string{actA}, false},
-		{"unset, the tenant's group: admitted as today", b, "alice", []string{actB}, true},
-		{"act_as_any, no groups: admitted", a, "alice", []string{}, true},
-		{"act_as_any, another tenant's group: admitted", a, "alice", []string{actB}, true},
-		{"act_as_any, the default group: admitted", a, "alice", []string{actA}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			q := tc.rp.authorize(m.HandOff("person-1", tc.groups), func(q url.Values) { q.Set("login_hint", tc.hint) })
-			switch {
-			case tc.allowed && (q.Get("error") != "" || q.Get("code") == ""):
-				t.Fatalf("refused: %v", q)
-			case !tc.allowed && (q.Get("error") != "access_denied" || q.Get("code") != ""):
-				t.Fatalf("not refused with access_denied: %v", q)
-			}
-		})
-	}
-	t.Run("the audit log records that the tenant admits any caller", func(t *testing.T) {
-		if c := a.signIn(m.HandOff("person-2", []string{}), "alice"); c["name"] != "Alice Example" {
-			t.Fatalf("name %v", c["name"])
+	f := newFakeMailpit(t)
+	m := mimictest.StartWith(t, func(c *mimic.Config) {
+		withPasskeys(c)
+		c.Mail.MailpitURL = f.srv.URL
+		c.Tenants[0].KeychainsForAnyCaller = true
+	}, mimic.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	ci := m.HandOff("ci-job", []string{})
+	const tenantA = "/entra/example-a"
+
+	t.Run("the keychain: plugged in and used, with no group", func(t *testing.T) {
+		plugIn(t, m, ci, tenantA, "alice")
+		if st, out := ceremony(t, m, ci, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-1")); st != http.StatusOK {
+			t.Fatalf("create: %d %v", st, out)
 		}
-		if !strings.Contains(logs.String(), "act_as=any") {
-			t.Fatalf("the audit log does not record that the tenant admits any caller:\n%s", logs.String())
+	})
+	t.Run("the mailbox: read, with no group", func(t *testing.T) {
+		if st, body, _ := call(t, ci, http.MethodGet, m.URL+tenantA+"/mailboxes/alice/messages"); st != http.StatusOK {
+			t.Fatalf("mailbox: %d %s", st, body)
+		}
+	})
+	t.Run("a tenant without it: refused as before", func(t *testing.T) {
+		if st, out := send(t, ci, http.MethodPost, m.URL+tenantB+"/passkeys/alice/plug", map[string]any{}); st != http.StatusForbidden {
+			t.Fatalf("plug: %d %v", st, out)
+		}
+		if st, body, _ := call(t, ci, http.MethodGet, m.URL+tenantB+"/mailboxes/alice/messages"); st != http.StatusForbidden {
+			t.Fatalf("mailbox: %d %s", st, body)
+		}
+	})
+	t.Run("the sign-in: no code without the group", func(t *testing.T) {
+		a := newRP(t, m, "entra", "example-a")
+		for name, groups := range map[string][]string{"no groups": {}, "another tenant's group": {actB}} {
+			q := a.authorize(m.HandOff("ci-job", groups), func(q url.Values) { q.Set("login_hint", "alice") })
+			if q.Get("error") != "access_denied" || q.Get("code") != "" {
+				t.Fatalf("%s: not refused with access_denied: %v", name, q)
+			}
+		}
+		if c := a.signIn(m.HandOff("person-1", []string{actA}), "alice"); c["name"] != "Alice Example" {
+			t.Fatalf("the tenant's group: name %v", c["name"])
+		}
+		if !strings.Contains(logs.String(), "act_as="+actA) {
+			t.Fatalf("the audit log does not name the group that admitted the code:\n%s", logs.String())
 		}
 	})
 }
 
-// A tenant that admits any caller admits only a caller of the door: a token that fails the door gets no session, and
-// a request with no session gets no code.
-func TestTheDoorStaysClosedWithActAsAny(t *testing.T) {
+// The flag opens nothing at the door: a token that fails the door gets no session, and a request with no session gets
+// no code.
+func TestTheDoorStaysClosedWithKeychainsForAnyCaller(t *testing.T) {
 	m := mimictest.Start(t, func(c *mimic.Config) {
+		withPasskeys(c)
 		for i := range c.Tenants {
-			c.Tenants[i].ActAsAny = true
+			c.Tenants[i].KeychainsForAnyCaller = true
 		}
 	})
 	other, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -452,6 +461,11 @@ func TestTheDoorStaysClosedWithActAsAny(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no session, no keychain", func(t *testing.T) {
+		if st, _ := send(t, m.Browser(), http.MethodPost, m.URL+"/entra/example-a/passkeys/alice/plug", map[string]any{}); st != http.StatusUnauthorized {
+			t.Fatalf("plug without a session: %d", st)
+		}
+	})
 	t.Run("no session, no code", func(t *testing.T) {
 		a := newRP(t, m, "entra", "example-a")
 		q := a.authorize(m.Browser(), func(q url.Values) { q.Set("login_hint", "alice"); q.Set("prompt", "none") })
@@ -461,8 +475,9 @@ func TestTheDoorStaysClosedWithActAsAny(t *testing.T) {
 	})
 }
 
-// A tenant names a group or admits any caller, never both: the config says which, so it is refused at load.
-func TestActAsAndActAsAnyExcludeEachOther(t *testing.T) {
+// The flag sits beside the group: the group keeps its default, and a mail domain is shared only by tenants that
+// admit the same callers to the mail.
+func TestKeychainsForAnyCallerKeepsTheGroup(t *testing.T) {
 	const doc = `
 environment: devel
 public_url: https://mimic.devel.example.com
@@ -476,25 +491,22 @@ tenants:
     clients: [{id: idp-staff-example-a, redirect_uris: ["https://idp.devel.example.com/realms/staff-example-a/broker/mimic/endpoint"]}]
     identities: [{username: alice, name: Alice Example, groups: [staff]}]
 `
-	parse := func(extra string) (*mimic.Config, error) {
-		return mimic.ParseConfig([]byte(strings.Replace(doc, "%s", extra, 1)))
-	}
 	for name, tc := range map[string]struct {
 		extra   string
 		wantErr string
 		any     bool
 		actAs   string
 	}{
-		"neither: the default group": {extra: "", actAs: actA},
-		"a group":                    {extra: "act_as: devel:testers:mimic:act-as", actAs: "devel:testers:mimic:act-as"},
-		"any: no group is defaulted": {extra: "act_as_any: true", any: true},
-		"any: false is the default":  {extra: "act_as_any: false", actAs: actA},
-		"both":                       {extra: "act_as: devel:testers:mimic:act-as\n    act_as_any: true", wantErr: "act_as_any: excludes act_as"},
-		"any with a bad group":       {extra: "act_as: no\n    act_as_any: true", wantErr: "act_as_any: excludes act_as"},
-		"any with a non-boolean":     {extra: "act_as_any: yes please", wantErr: "unmarshal"},
+		"neither: the default group":     {extra: "", actAs: actA},
+		"a group":                        {extra: "act_as: devel:testers:mimic:act-as", actAs: "devel:testers:mimic:act-as"},
+		"the flag keeps the default":     {extra: "keychains_for_any_caller: true", any: true, actAs: actA},
+		"the flag with a group":          {extra: "act_as: devel:testers:mimic:act-as\n    keychains_for_any_caller: true", any: true, actAs: "devel:testers:mimic:act-as"},
+		"the flag with a bad group":      {extra: "act_as: \"no group\"\n    keychains_for_any_caller: true", wantErr: "act_as: a group name"},
+		"the flag is not a boolean":      {extra: "keychains_for_any_caller: yes please", wantErr: "unmarshal"},
+		"the old name is an unknown key": {extra: "act_as_any: true", wantErr: "act_as_any"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c, err := parse(tc.extra)
+			c, err := mimic.ParseConfig([]byte(strings.Replace(doc, "%s", tc.extra, 1)))
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("want an error with %q, got %v", tc.wantErr, err)
@@ -504,27 +516,21 @@ tenants:
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := c.Tenants[0]; got.ActAsAny != tc.any || got.ActAs != tc.actAs {
-				t.Fatalf("act_as %q, act_as_any %v", got.ActAs, got.ActAsAny)
+			if got := c.Tenants[0]; got.KeychainsForAnyCaller != tc.any || got.ActAs != tc.actAs {
+				t.Fatalf("act_as %q, keychains_for_any_caller %v", got.ActAs, got.KeychainsForAnyCaller)
 			}
 		})
 	}
-	t.Run("mimic does not start with both", func(t *testing.T) {
-		c := mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
-		c.Tenants[0].ActAs, c.Tenants[0].ActAsAny = actA, true
-		if _, err := mimic.New(c, mimic.Options{}); err == nil || !strings.Contains(err.Error(), "act_as_any") {
-			t.Fatalf("started with both: %v", err)
-		}
-	})
 	t.Run("a mail domain is shared only by tenants that admit the same callers", func(t *testing.T) {
 		c := mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
-		c.Tenants[1].MailDomain, c.Tenants[1].ActAsAny = "example-a.test", true
+		c.Tenants[1].MailDomain, c.Tenants[1].ActAs = "example-a.test", actA
+		c.Tenants[1].KeychainsForAnyCaller = true
 		if err := c.Check(); err == nil {
-			t.Fatalf("a mail domain was shared by a tenant of a group and a tenant of any caller")
+			t.Fatalf("a mail domain was shared by a tenant with the flag and one without")
 		}
 		c = mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
-		c.Tenants[0].ActAsAny, c.Tenants[1].ActAsAny = true, true
-		c.Tenants[1].MailDomain = "example-a.test"
+		c.Tenants[0].KeychainsForAnyCaller, c.Tenants[1].KeychainsForAnyCaller = true, true
+		c.Tenants[1].MailDomain, c.Tenants[1].ActAs = "example-a.test", actA
 		if err := c.Check(); err != nil {
 			t.Fatal(err)
 		}
