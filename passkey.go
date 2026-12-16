@@ -677,7 +677,7 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 		refused(http.StatusConflict, "NotAllowedError", "no keychain is plugged into this session: plug one in at /passkeys").write(w)
 		return
 	}
-	if !p.tenant.cfg.mayAct(ses.Groups) {
+	if !p.tenant.cfg.mayUseKeychains(ses.Groups) {
 		s.log.Info("mimic: refused, the subject may not act in this tenant", "tenant", p.tenant.cfg.path(), "sluis_sub", ses.Sub)
 		refused(http.StatusForbidden, "NotAllowedError", "the subject may not act as an identity of this tenant").write(w)
 		return
@@ -834,7 +834,7 @@ func (t *tenant) pkAccess(w http.ResponseWriter, r *http.Request) (*session, *Id
 	if !ok {
 		return nil, nil, false
 	}
-	if !t.cfg.mayAct(ses.Groups) {
+	if !t.cfg.mayUseKeychains(ses.Groups) {
 		t.s.log.Info("mimic: refused, the subject may not act in this tenant", "tenant", t.cfg.path(), "sluis_sub", ses.Sub)
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access_denied", "error_description": "the subject may not act as an identity of this tenant"})
 		return nil, nil, false

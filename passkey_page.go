@@ -105,7 +105,7 @@ func (s *Server) pagePasskeys(w http.ResponseWriter, r *http.Request) {
 	}
 	var tenants []tenantView
 	for p, t := range s.tenants {
-		if t.cfg.mayAct(ses.Groups) {
+		if t.cfg.mayUseKeychains(ses.Groups) {
 			tenants = append(tenants, tenantView{p, t.cfg.Identities})
 		}
 	}
@@ -145,7 +145,7 @@ func (s *Server) pagePasskeysPost(w http.ResponseWriter, r *http.Request) {
 	switch f.Get("action") {
 	case "plug":
 		t := s.tenants[f.Get("tenant")]
-		if t == nil || !t.cfg.mayAct(ses.Groups) {
+		if t == nil || !t.cfg.mayUseKeychains(ses.Groups) {
 			http.Error(w, "you may not act as an identity of this tenant", http.StatusForbidden)
 			return
 		}
