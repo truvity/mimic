@@ -785,7 +785,7 @@ func TestTheKeychainsFileKeepsThePasskeysOverARestart(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("the file's mode: %v", info.Mode().Perm())
 	}
-	raw, _ := os.ReadFile(store)
+	raw, _ := os.ReadFile(filepath.Clean(store))
 	if bytes.Contains(raw, []byte("PRIVATE")) || !bytes.Contains(raw, []byte(base64.RawURLEncoding.EncodeToString(mk.id))) {
 		t.Fatalf("the file: %s", raw)
 	}
