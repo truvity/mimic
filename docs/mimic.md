@@ -234,6 +234,8 @@ The path guard is a filter, not a boundary. The page URL is what the connector r
 | `GET /passkeys/plug`, `DELETE /passkeys/plug` | The plugged keychain (`404` when none); unplug, `204` |
 | `PUT /passkeys/settings` | `{"flags": {"up", "uv", "be", "bs"}, "fail"}`: the flags of the next answers (default UP and UV), and a failure of the next answer only: `cancel`, `timeout`, `counter_back` or `wrong_rp` |
 | `POST /passkeys/create`, `POST /passkeys/get` | The connector's calls: `{"origin", "url", "publicKey"}`, with the page's options in the WebAuthn JSON form; the answer is the credential in the same form, as `PublicKeyCredential.toJSON()` gives it |
+| `POST /passkeys/get` with `credential` | The same call with the passkey a person picked from the list, its id in base64url. A `get` of a person's session whose keychain holds more than one passkey that the page allows answers `300` with `{"error": "choose", "choices": [{"id", "user_name", "created"}]}`, newest first |
+| `GET /passkeys/extension.zip` | The extension for a person's install: `extension/` without its tests, a `config.json` that names this mimic, and mimic's own origin among the manifest's host permissions; no session needed |
 | `GET /<profile>/<tenant>/passkeys/{identity}` | The keychain's credentials: `id`, `rp_id`, `user_handle`, `user_name`, `counter`, `created`, `public_key` (the uncompressed point) and `aaguid`; never a private key |
 | `DELETE /<profile>/<tenant>/passkeys/{identity}/{credential}` | Deletes a credential, `204` |
 | `GET /passkeys`, `POST /passkeys` | The page: the allow-list, the plugged keychain, its flags, a failure and its credentials, and the keychains the person may plug in; its forms carry a token bound to the session |
@@ -244,7 +246,7 @@ The path guard is a filter, not a boundary. The page URL is what the connector r
 
 **What mimic does when it answers.**
 - **On a registration** it builds the client data as the browser does, and checks the challenge and the relying party id. It makes ES256 only, refuses an excluded credential that the keychain holds, and replaces a credential of the same relying party and user, as an authenticator does.
-- **On a sign-in** it takes the newest credential of the keychain for the relying party, among `allowCredentials` when the page names any, and moves its counter on by one.
+- **On a sign-in** it takes a credential of the keychain for the relying party, among `allowCredentials` when the page names any, and moves its counter on by one. A person picks it when there are more than one, as on a real device: mimic answers the list and the extension shows it. A CI job's session gets the newest, so a test that registers and then signs in needs no pick. A planned failure waits for the answer that signs.
 
 mimic logs every credential it makes and every signature with:
 - the tenant and the identity;
@@ -256,6 +258,10 @@ mimic logs every credential it makes and every signature with:
 - the real subject, as `sluis_sub` and `via`.
 
 A CI job hands over its token at `POST /session`, plugs in a keychain, and starts Chromium with the extension loaded, its `config.json` naming mimic and its session cookie set on mimic's host.
+
+**Kept over a restart.** With `passkeys.store`, mimic keeps the keychains in that file and reads it back at start: the public part in the clear, the private key sealed under the passkey key, as in memory. Each change replaces the file whole, through a temporary file in the same folder. mimic does not start on a file it cannot read, or when the folder takes no new file. The plugs are not kept: after a restart a session plugs its keychain in again. A new `keys.secret` makes the stored passkeys unusable; delete the file with it. Without `passkeys.store` the keychains are in memory, and a restart empties them.
+
+**A person's install.** The passkey page links to `GET /passkeys/extension.zip`. Unzip it and load the folder at `chrome://extensions` with the developer mode on. It already names this mimic and may reach it; on its options page, grant the hosts of the allow-list. Then sign in here, plug in a keychain at `/passkeys`, and open a page of an allowed host.
 
 ## Pointing a Keycloak realm at mimic
 

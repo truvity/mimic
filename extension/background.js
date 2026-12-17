@@ -122,7 +122,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       headers: { "Content-Type": "application/json" },
       // The page as mimic may log it: origin and path. The query and the fragment of a sign-in page carry its session
       // code and tab id, and mimic needs neither.
-      body: JSON.stringify({ origin: new URL(sender.url).origin, url: new URL(sender.url).origin + rawPathOf(sender.url), publicKey: msg.publicKey }),
+      // credential: the passkey the person picked from mimic's list, on a get that mimic answered with that list.
+      body: JSON.stringify({
+        origin: new URL(sender.url).origin,
+        url: new URL(sender.url).origin + rawPathOf(sender.url),
+        publicKey: msg.publicKey,
+        ...(msg.kind === "get" && typeof msg.credential === "string" && msg.credential ? { credential: msg.credential } : {}),
+      }),
     });
     let body = {};
     try {
@@ -131,6 +137,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       // not JSON
     }
     if (r.ok) return { credential: body };
+    // 300: the keychain holds more than one passkey for the page, and a person picks one, as on a real device.
+    if (r.status === 300 && msg.kind === "get" && Array.isArray(body.choices)) return { choose: body.choices };
     return { error: body.error || "NotAllowedError", error_description: body.error_description || `mimic answered ${r.status}` };
   })().then(reply, (e) => reply({ error: "NotAllowedError", error_description: String(e) }));
   return true;

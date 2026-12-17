@@ -39,6 +39,11 @@ type Server struct {
 
 	mu    sync.Mutex
 	codes map[string]*grant
+
+	// The extension's zip, built at its first request (extension_zip.go).
+	extOnce sync.Once
+	extZip  []byte
+	extErr  error
 }
 
 // New checks the config and makes the server. It refuses a config whose environment is not "devel" (ADR 0054,
@@ -92,7 +97,15 @@ func New(cfg *Config, o Options) (*Server, error) {
 	}
 	if cfg.Passkeys != nil {
 		s.pk = newPasskeys(cfg.Passkeys)
-		s.log.Info("mimic: passkeys are on, kept in memory: a restart empties every keychain", "hosts", len(cfg.Passkeys.Hosts))
+		n, err := s.pk.load()
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Passkeys.Store == "" {
+			s.log.Info("mimic: passkeys are on, kept in memory: a restart empties every keychain", "hosts", len(cfg.Passkeys.Hosts))
+		} else {
+			s.log.Info("mimic: passkeys are on, kept in the keychains' file", "hosts", len(cfg.Passkeys.Hosts), "file", cfg.Passkeys.Store, "passkeys", n)
+		}
 	} else {
 		s.log.Info("mimic: " + passkeysOff)
 	}
@@ -214,11 +227,11 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the sign-in was refused", http.StatusForbidden)
 		return
 	}
-	if err := s.startSession(w, sub, "person"); err != nil {
+	if err := s.startSession(w, sub, viaPerson); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	s.log.Info("mimic: session started", "via", "person", "sluis_sub", sub.Sub)
+	s.log.Info("mimic: session started", "via", viaPerson, "sluis_sub", sub.Sub)
 	http.Redirect(w, r, l.Next, http.StatusSeeOther)
 }
 
@@ -238,11 +251,11 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the token was refused", http.StatusUnauthorized)
 		return
 	}
-	if err := s.startSession(w, sub, "ci"); err != nil {
+	if err := s.startSession(w, sub, viaCI); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	s.log.Info("mimic: session started", "via", "ci", "sluis_sub", sub.Sub)
+	s.log.Info("mimic: session started", "via", viaCI, "sluis_sub", sub.Sub)
 	w.WriteHeader(http.StatusNoContent)
 }
 

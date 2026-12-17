@@ -17,6 +17,22 @@ follow [Semantic Versioning](https://semver.org/).
   The keychains are kept in memory; a durable store follows. Not breaking: without `passkeys` mimic is as before, and
   the new routes answer `501 passkeys_off`.
 
+- **A person picks the passkey** when the plugged keychain holds more than one that the page allows, as on a real
+  device. `POST /passkeys/get` answers `300` with `{"error": "choose", "choices": [{"id", "user_name", "created"}]}`,
+  newest first, and the extension shows the list; the pick goes back as `credential` in the same call's body. A CI
+  job's session (`POST /session`) still gets the newest passkey, so its tests are unchanged. A planned failure waits
+  for the answer that signs. Not breaking: one passkey for the page signs at once, as before.
+
+- **`passkeys.store`** keeps the keychains in a file, so that a restart keeps them: the public part in the clear and
+  the private key sealed under the passkey key, as in memory. Each change replaces the file whole. mimic does not start
+  on a file it cannot read, or when the file's folder takes no new file. A new `keys.secret` makes the stored
+  passkeys unusable. Not breaking: without it the keychains stay in memory.
+
+- **The extension, ready for a person's install, at `GET /passkeys/extension.zip`**: the files of `extension/` with a
+  `config.json` that names this mimic and mimic's own origin among the manifest's host permissions. The passkey page
+  links to it. The options page now asks for mimic's own origin when the person saves its address, which the worker
+  needs to read the allow-list. The extension's version is 0.2.0.
+
 - **`tenants[].keychains_for_any_caller`** opens a tenant's passkey keychains and mailboxes to every caller that passed
   the door (a valid token of the stable sluis for mimic's audience), with no per-tenant group checked. A code for an
   identity still needs the tenant's `act_as`, so such a caller never signs in at the tenant's relying parties (a staff
