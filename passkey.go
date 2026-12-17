@@ -212,26 +212,45 @@ func (pk *passkeys) list(chain string) []credential {
 }
 
 // add stores a credential. As an authenticator does, a new credential replaces one of the same relying party and user.
-func (pk *passkeys) add(chain string, c *credential) {
+func (pk *passkeys) add(chain string, c *credential) error {
 	pk.mu.Lock()
 	defer pk.mu.Unlock()
 	pk.chains[chain] = slices.DeleteFunc(pk.chains[chain], func(o *credential) bool {
 		return o.RPID == c.RPID && bytes.Equal(o.UserHandle, c.UserHandle)
 	})
 	pk.chains[chain] = append(pk.chains[chain], c)
+	return pk.persistLocked()
 }
 
-func (pk *passkeys) remove(chain string, id []byte) bool {
+func (pk *passkeys) remove(chain string, id []byte) (bool, error) {
 	pk.mu.Lock()
 	defer pk.mu.Unlock()
 	n := len(pk.chains[chain])
 	pk.chains[chain] = slices.DeleteFunc(pk.chains[chain], func(o *credential) bool { return bytes.Equal(o.ID, id) })
-	return len(pk.chains[chain]) != n
+	if len(pk.chains[chain]) == n {
+		return false, nil
+	}
+	return true, pk.persistLocked()
+}
+
+// candidates lists the credentials of the keychain for the relying party, among allow when it names any, newest first. It
+// moves no counter: it is the list a person picks from.
+func (pk *passkeys) candidates(chain, rpID string, allow [][]byte) []credential {
+	pk.mu.Lock()
+	defer pk.mu.Unlock()
+	var out []credential
+	for _, c := range pk.chains[chain] {
+		if c.RPID == rpID && (len(allow) == 0 || slices.ContainsFunc(allow, func(id []byte) bool { return bytes.Equal(id, c.ID) })) {
+			out = append(out, *c)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b credential) int { return b.Created.Compare(a.Created) })
+	return out
 }
 
 // pick finds the newest credential of the keychain for the relying party, among allow when it names any, and moves its
-// counter on by one.
-func (pk *passkeys) pick(chain, rpID string, allow [][]byte) (credential, bool) {
+// counter on by one. The error is the keychains' file's, after the counter moved.
+func (pk *passkeys) pick(chain, rpID string, allow [][]byte) (credential, bool, error) {
 	pk.mu.Lock()
 	defer pk.mu.Unlock()
 	var best *credential
@@ -244,10 +263,10 @@ func (pk *passkeys) pick(chain, rpID string, allow [][]byte) (credential, bool) 
 		}
 	}
 	if best == nil {
-		return credential{}, false
+		return credential{}, false, nil
 	}
 	best.Counter++
-	return *best, true
+	return *best, true, pk.persistLocked()
 }
 
 // The seal of a private key: AES-256-GCM under the passkey key, bound to the keychain and the credential id.
@@ -307,6 +326,16 @@ type pkRequest struct {
 	Origin    string          `json:"origin"`
 	URL       string          `json:"url"`
 	PublicKey json.RawMessage `json:"publicKey"`
+	// Credential is the passkey the person picked from mimic's list (a get only), its id in base64url. Empty: mimic
+	// picks, or asks a person to pick when the keychain holds more than one for the page.
+	Credential string `json:"credential,omitempty"`
+}
+
+// pkChoice is one passkey of the list that a person picks from: its id, its user and when it was made.
+type pkChoice struct {
+	ID       string    `json:"id"`
+	UserName string    `json:"user_name"`
+	Created  time.Time `json:"created"`
 }
 
 type pkDescriptor struct {
@@ -508,7 +537,10 @@ func (s *Server) makeCredential(p *plug, fail, origin, host string, raw json.Raw
 	}
 	ad := authData(hashed, p.flags|flagAT, 0, attested)
 	cd := clientData("webauthn.create", challenge, origin)
-	s.pk.add(chain, c)
+	if err := s.pk.add(chain, c); err != nil {
+		s.log.Error("mimic: the keychains' file", "error", err.Error())
+		return nil, nil, refused(http.StatusInternalServerError, "UnknownError", "internal error")
+	}
 	return map[string]any{
 		"id": enc(id), "rawId": enc(id), "type": "public-key", "authenticatorAttachment": "platform",
 		"response": map[string]any{
@@ -519,9 +551,9 @@ func (s *Server) makeCredential(p *plug, fail, origin, host string, raw json.Raw
 	}, c, nil
 }
 
-// getAssertion answers navigator.credentials.get with the newest credential of the plugged keychain for the relying
-// party.
-func (s *Server) getAssertion(p *plug, fail, origin, host string, raw json.RawMessage) (map[string]any, *credential, *webauthnError) {
+// getAssertion answers navigator.credentials.get with the credential the person chose, else the newest credential of the
+// plugged keychain for the relying party.
+func (s *Server) getAssertion(p *plug, fail, origin, host string, raw json.RawMessage, chosen []byte) (map[string]any, *credential, *webauthnError) {
 	var o pkGetOptions
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return nil, nil, refused(http.StatusBadRequest, "TypeError", "publicKey: the request options in their JSON form")
@@ -538,8 +570,18 @@ func (s *Server) getAssertion(p *plug, fail, origin, host string, raw json.RawMe
 	if werr != nil {
 		return nil, nil, werr
 	}
+	if chosen != nil {
+		if len(allow) > 0 && !slices.ContainsFunc(allow, func(id []byte) bool { return bytes.Equal(id, chosen) }) {
+			return nil, nil, refused(http.StatusForbidden, "NotAllowedError", "the chosen passkey is not one that the page allows")
+		}
+		allow = [][]byte{chosen}
+	}
 	chain := keychainKey(p.tenant.cfg.path(), p.identity)
-	c, ok := s.pk.pick(chain, rpID, allow)
+	c, ok, err := s.pk.pick(chain, rpID, allow)
+	if err != nil {
+		s.log.Error("mimic: the keychains' file", "error", err.Error())
+		return nil, nil, refused(http.StatusInternalServerError, "UnknownError", "internal error")
+	}
 	if !ok {
 		return nil, nil, refused(http.StatusForbidden, "NotAllowedError", "the plugged keychain holds no passkey for %s that the page allows", rpID)
 	}
@@ -621,6 +663,7 @@ func (s *Server) pkSession(w http.ResponseWriter, r *http.Request) (*session, bo
 
 func (s *Server) passkeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /passkeys/hosts", s.handlePKHosts)
+	m.HandleFunc("GET /passkeys/extension.zip", s.handleExtensionZip)
 	m.HandleFunc("POST /passkeys/create", func(w http.ResponseWriter, r *http.Request) { s.handlePKCeremony(w, r, true) })
 	m.HandleFunc("POST /passkeys/get", func(w http.ResponseWriter, r *http.Request) { s.handlePKCeremony(w, r, false) })
 	m.HandleFunc("GET /passkeys/plug", s.handlePKPlugged)
@@ -686,6 +729,26 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 	if create {
 		ceremony = "create"
 	}
+	var chosen []byte
+	if !create {
+		var werr *webauthnError
+		chosen, werr = chosenOf(req.Credential)
+		if werr != nil {
+			werr.write(w)
+			return
+		}
+		// A person picks a passkey as on a real device when the keychain holds more than one for the page. A CI job
+		// gets the newest, as before. Asking takes no planned failure: that waits for the answer that signs.
+		if chosen == nil && ses.Via == viaPerson {
+			if list := s.choices(p, host, req.PublicKey); len(list) > 1 {
+				s.log.Info("mimic: passkey choice asked", "tenant", p.tenant.cfg.path(), "identity", p.identity, "rp_id", host,
+					"choices", len(list), "sluis_sub", ses.Sub, "via", ses.Via)
+				writeJSON(w, http.StatusMultipleChoices, map[string]any{"error": "choose",
+					"error_description": "the keychain holds more than one passkey for this page: pick one", "choices": list})
+				return
+			}
+		}
+	}
 	fail := s.pk.takeFail(ses)
 	if fail == failCancel || fail == failTimeout {
 		s.log.Info("mimic: passkey request failed on purpose", "tenant", p.tenant.cfg.path(), "identity", p.identity, "ceremony", ceremony,
@@ -701,7 +764,7 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 	if create {
 		out, c, werr = s.makeCredential(p, fail, req.Origin, host, req.PublicKey)
 	} else {
-		out, c, werr = s.getAssertion(p, fail, req.Origin, host, req.PublicKey)
+		out, c, werr = s.getAssertion(p, fail, req.Origin, host, req.PublicKey, chosen)
 	}
 	if werr != nil {
 		s.log.Info("mimic: refused, a passkey "+ceremony, "tenant", p.tenant.cfg.path(), "identity", p.identity, "rp_id", host,
@@ -716,6 +779,40 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 	s.log.Info(event, "tenant", p.tenant.cfg.path(), "identity", p.identity, "credential", enc(c.ID), "rp_id", c.RPID,
 		"flags", flagNames(p.flags), "counter", c.Counter, "failure", fail, "page", pageForLog(req.URL), "sluis_sub", ses.Sub, "via", ses.Via)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// chosenOf reads the passkey a person picked: none, or a credential id in base64url.
+func chosenOf(raw string) ([]byte, *webauthnError) {
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := b64(raw)
+	if err != nil || len(id) == 0 || len(id) > 1023 {
+		return nil, refused(http.StatusBadRequest, "TypeError", "credential: the id of a passkey of the list, in base64url")
+	}
+	return id, nil
+}
+
+// choices is the list a person picks from for a get: the plugged keychain's passkeys for the page's relying party, among
+// those the page allows. Options that do not parse give no list: the get itself refuses them.
+func (s *Server) choices(p *plug, host string, raw json.RawMessage) []pkChoice {
+	var o pkGetOptions
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return nil
+	}
+	rpID, werr := rpIDOf(o.RPID, host)
+	if werr != nil {
+		return nil
+	}
+	allow, werr := ids(o.AllowCredentials)
+	if werr != nil {
+		return nil
+	}
+	var out []pkChoice
+	for _, c := range s.pk.candidates(keychainKey(p.tenant.cfg.path(), p.identity), rpID, allow) {
+		out = append(out, pkChoice{ID: enc(c.ID), UserName: c.UserName, Created: c.Created.UTC()})
+	}
+	return out
 }
 
 func flagNames(f byte) string {
@@ -908,7 +1005,11 @@ func (t *tenant) handlePKDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (t *tenant) deleteCredential(ses *session, id *Identity, cid []byte) bool {
-	if !t.s.pk.remove(keychainKey(t.cfg.path(), id.Username), cid) {
+	gone, err := t.s.pk.remove(keychainKey(t.cfg.path(), id.Username), cid)
+	if err != nil {
+		t.s.log.Error("mimic: the keychains' file", "error", err.Error())
+	}
+	if !gone {
 		return false
 	}
 	t.s.log.Info("mimic: passkey deleted", "tenant", t.cfg.path(), "identity", id.Username, "credential", enc(cid), "sluis_sub", ses.Sub, "via", ses.Via)

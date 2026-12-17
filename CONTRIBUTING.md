@@ -60,6 +60,8 @@ mimic writes JSON lines to standard error. These are its audit records; `sluis_s
 | `mimic: refused, a mail delete without this session's token` | A page's delete whose token is not the session's | `tenant`, `sluis_sub` |
 | `mimic: keychain plugged in`, `mimic: keychain unplugged` | A session plugs in, or unplugs, an identity's keychain | `tenant`, `identity`, `sluis_sub`, `via` |
 | `mimic: passkey made`, `mimic: passkey signed` | A registration, or a sign-in, that mimic answered with a keychain's passkey | `tenant`, `identity`, `credential`, `rp_id`, `flags`, `counter`, `failure`, `page` (cut to 512 bytes), `sluis_sub`, `via` |
+| `mimic: passkey choice asked` | A person's get when the plugged keychain holds more than one passkey that the page allows: mimic answers the list, `300` | `tenant`, `identity`, `rp_id`, `choices`, `sluis_sub`, `via` |
+| `mimic: the keychains' file` (error) | A write of `passkeys.store` failed; the registration or sign-in answers `500` | `error` |
 | `mimic: passkey request failed on purpose` | An injected `cancel` or `timeout` | `tenant`, `identity`, `ceremony`, `failure`, `rp_id`, `sluis_sub`, `via` |
 | `mimic: passkey settings set` | The flags or a failure of the next answers | `tenant`, `identity`, `flags`, `failure`, `sluis_sub`, `via` |
 | `mimic: keychain listed`, `mimic: passkey deleted` | A list of a keychain, or a delete of one of its credentials | `tenant`, `identity`, `credentials` or `credential`, `sluis_sub`, `via` |

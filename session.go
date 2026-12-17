@@ -19,11 +19,17 @@ const (
 // session is what the session cookie carries: who signed in at the stable sluis, how, and until when. SID is random,
 // so that two sessions of the same subject started in the same second still differ, and the chooser's token of one
 // (chooser.go) is no good for the other.
+// How a session started: a person's sign-in at the stable sluis, or a CI job's hand-off at POST /session.
+const (
+	viaPerson = "person"
+	viaCI     = "ci"
+)
+
 type session struct {
 	SID    string   `json:"sid"`
 	Sub    string   `json:"sub"`
 	Groups []string `json:"groups"`
-	Via    string   `json:"via"` // "person" or "ci"
+	Via    string   `json:"via"` // viaPerson or viaCI
 	Auth   int64    `json:"auth"`
 	Exp    int64    `json:"exp"`
 }

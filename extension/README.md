@@ -7,7 +7,7 @@ A Chrome extension (Manifest V3) that carries the WebAuthn calls of an allowed p
 | File | What it does |
 |---|---|
 | `background.js` | Reads mimic's allow-list at `GET /passkeys/hosts` and registers the two scripts below on the listed paths of its hosts, and on nothing wider. Whenever it cannot read the allow-list (no address, mimic gone, an error, an answer that is no list) it unregisters them, and the browser's own WebAuthn is back. Forwards each call to `POST /passkeys/create` or `/passkeys/get`, with the session cookie of mimic's host and the page URL that the browser reports. It applies the allow-list's paths again before forwarding. |
-| `page.js` | Runs in the page's own world, on the listed pages only; before each call it asks the worker whether the page is still on the allow-list, and a call from a page that is not goes to the browser's own `create` or `get`. Replaces `navigator.credentials.create` and `.get` for public-key credentials, and leaves every other credential type to the browser. Answers no autofill (conditional) call: only a call the person or the CI job starts on the page. |
+| `page.js` | Runs in the page's own world, on the listed pages only; before each call it asks the worker whether the page is still on the allow-list, and a call from a page that is not goes to the browser's own `create` or `get`. Replaces `navigator.credentials.create` and `.get` for public-key credentials, and leaves every other credential type to the browser. Answers no autofill (conditional) call: only a call the person or the CI job starts on the page. When mimic answers a sign-in with a list of passkeys, it shows the list in a closed shadow root, as text only, and asks mimic again with the one the person picks. |
 | `bridge.js` | Relays between `page.js` and the worker. It adds nothing of its own. |
 | `policy.js` | The one place of the extension's host policy: the suffix list of hosts it may take over WebAuthn on (below). Loaded by the worker, by the options page and by the tests. |
 | `options.html`, `options.js` | mimic's address, for a person's install, and the grant of each host of the allow-list. |
@@ -34,10 +34,13 @@ The worker takes the page's URL from the browser, never from the page, and sends
 
 ## A person's install
 
-1. Load the folder as an unpacked extension (`chrome://extensions`, developer mode).
-2. On the options page, set mimic's address and save. The extension reads the allow-list. Grant each host you want it to take over.
-3. Sign in at mimic, and plug in a keychain at `/passkeys`.
-4. Open a page of an allowed host. Its passkey registration and sign-in now use that keychain.
+1. Download the extension from mimic itself, `<mimic>/passkeys/extension.zip` (the passkey page links to it), and unzip it. It holds a `config.json` that names that mimic, and mimic's own origin is among its host permissions.
+2. Load the folder as an unpacked extension (`chrome://extensions`, developer mode).
+3. On the options page, grant each host of the allow-list that you want it to take over.
+4. Sign in at mimic, and plug in a keychain at `/passkeys`.
+5. Open a page of an allowed host. Its passkey registration and sign-in now use that keychain. When the keychain holds more than one passkey for the page, the extension shows them, newest first, and you pick one, as on a real device. A cancel is the browser's `NotAllowedError`.
+
+Loading this folder from a checkout works too. Then set mimic's address on the options page and save: the options page asks for mimic's own origin, which the worker needs to read the allow-list.
 
 ## A CI job
 

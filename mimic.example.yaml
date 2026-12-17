@@ -50,3 +50,6 @@ passkeys:
       whole_host: true
     - host: idp.devel.truvity.xyz
       paths: [/realms/hub-example/]
+  # The file the keychains are kept in, so that a restart keeps them: an absolute path on a volume that only mimic
+  # writes. The private keys in it are sealed under keys.secret. Absent: the keychains are in memory only.
+  # store: /var/lib/mimic/keychains.json

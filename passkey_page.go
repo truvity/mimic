@@ -15,6 +15,7 @@ import (
 // bound to the session on every POST.
 
 var passkeyPage = template.Must(template.New("passkeys").Parse(mailPageHead + `<h1>Passkeys</h1>
+<p>The browser extension carries an allowed page's passkey calls here: <a href="/passkeys/extension.zip">download it</a>, unzip it, and load the folder at chrome://extensions with the developer mode on. On its options page, grant the hosts below.</p>
 <p>mimic signs only for these hosts:</p>
 <ul>
 {{- range .Hosts}}

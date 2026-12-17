@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,6 +57,11 @@ type Passkeys struct {
 	// Hosts is the allow-list: the exact hosts mimic signs for, each the relying party id of its own pages. Never a
 	// wildcard, never a parent domain.
 	Hosts []PasskeyHost `yaml:"hosts"`
+	// Store is the file the keychains are kept in, so that a restart keeps them: an absolute path on a volume that only
+	// mimic writes. The private keys in it are sealed under the passkey key (keys.secret), as in memory, so a new
+	// keys.secret makes the stored passkeys unusable. Empty: the keychains are in memory only, and a restart empties
+	// them.
+	Store string `yaml:"store"`
 }
 
 // PasskeyHost is one entry of the allow-list. It names its pages in one of two ways, and one only:
@@ -266,6 +272,9 @@ func (p *Passkeys) check() []error {
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	if len(p.Hosts) == 0 {
 		bad("passkeys.hosts: at least one")
+	}
+	if p.Store != "" && (!filepath.IsAbs(p.Store) || filepath.Clean(p.Store) != p.Store || strings.HasSuffix(p.Store, "/")) {
+		bad("passkeys.store: %q is not the absolute path of a file", p.Store)
 	}
 	seen := map[string]bool{}
 	for i, h := range p.Hosts {

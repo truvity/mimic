@@ -47,6 +47,17 @@ async function read() {
 }
 
 document.getElementById("save").addEventListener("click", async () => {
-  await chrome.storage.local.set({ mimic: input.value.trim() });
+  const value = input.value.trim();
+  // The worker reads mimic's allow-list and carries the calls with the person's mimic session, so it needs mimic's own
+  // origin. permissions.request needs the click itself: it is the first thing the click does.
+  let origin = "";
+  try {
+    const u = new URL(value);
+    if (u.hostname !== "localhost") origin = `${u.origin}/*`;
+  } catch (e) {
+    // not a URL: the refresh below says so
+  }
+  if (origin) await chrome.permissions.request({ origins: [origin] });
+  await chrome.storage.local.set({ mimic: value });
   await read();
 });

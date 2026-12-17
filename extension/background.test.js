@@ -180,3 +180,24 @@ test("mimic gets the page's origin and path, never its query or fragment", async
   assert.strictEqual(sent.body.origin, `https://${HUB}`);
   assert.doesNotMatch(JSON.stringify(sent), /SECRET|frag/);
 });
+
+test("a get that mimic answers with a list hands the list to the page, and the person's pick goes back to mimic", async () => {
+  const sent = [];
+  const choices = [{ id: "bmV3", user_name: "a@trustform.test", created: "2026-12-17T20:00:00Z" }, { id: "b2xk", user_name: "b@trustform.test", created: "2026-12-16T20:00:00Z" }];
+  const net = (u, init) => {
+    if (u.endsWith("/passkeys/hosts")) return { status: 200, body: { hosts: [hubEntry] } };
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    return body.credential ? { status: 200, body: { id: body.credential } } : { status: 300, body: { error: "choose", choices } };
+  };
+  const w = worker({ net, granted: hubGranted });
+  await w.ctx.refresh();
+  const page = { tab: { id: 1 }, frameId: 0, url: `https://${HUB}/realms/hub/login` };
+  same(await w.message({ kind: "get", publicKey: {} }, page), { choose: choices });
+  assert.strictEqual("credential" in sent[0], false);
+  same(await w.message({ kind: "get", publicKey: {}, credential: "b2xk" }, page), { credential: { id: "b2xk" } });
+  assert.strictEqual(sent[1].credential, "b2xk");
+  // A create never carries a pick, and a 300 to a create is an error like any other.
+  await w.message({ kind: "create", publicKey: {}, credential: "b2xk" }, page);
+  assert.strictEqual("credential" in sent[2], false);
+});

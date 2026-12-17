@@ -1,6 +1,7 @@
 package mimic_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/sha256"
@@ -12,7 +13,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -590,6 +594,249 @@ func TestTheAuditLogHoldsAPageByOriginAndPathOnly(t *testing.T) {
 	for _, leak := range []string{"SECRETCODE", "TABID", "EXEC", "FRAGMENT", "session_code"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("the log holds %q of the page's query or fragment:\n%s", leak, out)
+		}
+	}
+}
+
+// personBrowser signs a person in at mimic through the fake stable sluis, as a browser does from the passkey page.
+func personBrowser(t *testing.T, m *mimictest.Mimic, sub string, groups []string) *http.Client {
+	t.Helper()
+	m.Sluis.SignInNext(mimictest.Person{Sub: sub, Groups: groups})
+	b := m.Browser()
+	res, err := b.Get(m.URL + "/passkeys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("the person's sign-in ended with %d", res.StatusCode)
+	}
+	return b
+}
+
+// A person whose keychain holds several passkeys for a page picks one, as on a real device: mimic answers the list,
+// newest first, and signs with the one picked. A CI job gets the newest, as before, and one passkey needs no pick.
+func TestAPersonPicksAPasskeyWhenTheKeychainHoldsSeveral(t *testing.T) {
+	m := mimictest.Start(t, withPasskeys)
+	b := personBrowser(t, m, "person-1", []string{actAsB})
+	plugIn(t, m, b, tenantB, "alice")
+	st, out := ceremony(t, m, b, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-1"))
+	if st != http.StatusOK {
+		t.Fatalf("create user-1: %d %v", st, out)
+	}
+	first := checkAttestation(t, out, rpHost, rpOrigin)
+	// One passkey for the page: it signs at once.
+	if st, out = ceremony(t, m, b, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost)); st != http.StatusOK {
+		t.Fatalf("get with one passkey: %d %v", st, out)
+	}
+	st, out = ceremony(t, m, b, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-2"))
+	if st != http.StatusOK {
+		t.Fatalf("create user-2: %d %v", st, out)
+	}
+	second := checkAttestation(t, out, rpHost, rpOrigin)
+
+	st, out = ceremony(t, m, b, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost))
+	if st != http.StatusMultipleChoices || out["error"] != "choose" {
+		t.Fatalf("get with two passkeys: %d %v", st, out)
+	}
+	list, _ := out["choices"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("choices: %v", out["choices"])
+	}
+	newest, oldest := list[0].(map[string]any), list[1].(map[string]any)
+	if newest["user_name"] != "user-2" || oldest["user_name"] != "user-1" || newest["id"] != base64.RawURLEncoding.EncodeToString(second.id) {
+		t.Fatalf("choices, newest first: %v", list)
+	}
+	pick := func(id string, options map[string]any) (int, map[string]any) {
+		return send(t, b, http.MethodPost, m.URL+"/passkeys/get", map[string]any{"origin": rpOrigin, "url": rpOrigin + "/login", "publicKey": options, "credential": id})
+	}
+	st, out = pick(oldest["id"].(string), getOptions(rpHost))
+	if st != http.StatusOK {
+		t.Fatalf("get with the older pick: %d %v", st, out)
+	}
+	if _, counter := checkAssertion(t, out, first, rpHost, rpOrigin, "user-1"); counter != 2 {
+		t.Fatalf("the older passkey's counter: %d", counter)
+	}
+	// A pick the page does not allow, and a pick that is no id.
+	if st, out = pick(oldest["id"].(string), getOptions(rpHost, newest["id"].(string))); st != http.StatusForbidden || out["error"] != "NotAllowedError" {
+		t.Fatalf("a pick off the page's allow-list: %d %v", st, out)
+	}
+	if st, out = pick("***", getOptions(rpHost)); st != http.StatusBadRequest || out["error"] != "TypeError" {
+		t.Fatalf("a pick that is no id: %d %v", st, out)
+	}
+	// The page's allow-list narrows the list: one allowed passkey signs at once.
+	if st, out = ceremony(t, m, b, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost, newest["id"].(string))); st != http.StatusOK {
+		t.Fatalf("get allowing one of the two: %d %v", st, out)
+	}
+
+	// A CI job with the same keychain gets the newest, with no list.
+	ci := m.HandOff("ci-job", []string{actAsB})
+	plugIn(t, m, ci, tenantB, "alice")
+	st, out = ceremony(t, m, ci, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost))
+	if st != http.StatusOK {
+		t.Fatalf("a CI job's get: %d %v", st, out)
+	}
+	checkAssertion(t, out, second, rpHost, rpOrigin, "user-2")
+}
+
+// Asking which passkey takes no planned failure: the failure waits for the answer that signs.
+func TestAPlannedFailureWaitsForThePick(t *testing.T) {
+	m := mimictest.Start(t, withPasskeys)
+	b := personBrowser(t, m, "person-2", []string{actAsB})
+	plugIn(t, m, b, tenantB, "alice")
+	for _, u := range []string{"user-1", "user-2"} {
+		if st, out := ceremony(t, m, b, "create", rpOrigin, rpOrigin+"/register", createOptions("", u)); st != http.StatusOK {
+			t.Fatalf("create %s: %d %v", u, st, out)
+		}
+	}
+	if st, out := send(t, b, http.MethodPut, m.URL+"/passkeys/settings", map[string]any{"fail": "cancel"}); st != http.StatusOK && st != http.StatusNoContent {
+		t.Fatalf("settings: %d %v", st, out)
+	}
+	st, out := ceremony(t, m, b, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost))
+	if st != http.StatusMultipleChoices {
+		t.Fatalf("get: %d %v", st, out)
+	}
+	id := out["choices"].([]any)[1].(map[string]any)["id"].(string)
+	st, out = send(t, b, http.MethodPost, m.URL+"/passkeys/get", map[string]any{"origin": rpOrigin, "url": rpOrigin + "/login", "publicKey": getOptions(rpHost), "credential": id})
+	if st != http.StatusForbidden || out["error"] != "NotAllowedError" {
+		t.Fatalf("the pick after a planned cancel: %d %v", st, out)
+	}
+}
+
+// mimic serves its extension for a person's install: no session needed, no tests or README in it, a config.json that
+// names this mimic, and mimic's own origin among the manifest's host permissions.
+func TestTheExtensionIsServedReadyForAPersonsInstall(t *testing.T) {
+	m := mimictest.Start(t, withPasskeys)
+	res, err := http.Get(m.URL + "/passkeys/extension.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("answered %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, _ := f.Open()
+		b, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		files[f.Name] = b
+	}
+	for _, want := range []string{"manifest.json", "background.js", "page.js", "bridge.js", "policy.js", "options.html", "options.js", "config.json"} {
+		if _, ok := files[want]; !ok {
+			t.Errorf("the zip has no %s", want)
+		}
+	}
+	for name := range files {
+		if strings.HasSuffix(name, ".test.js") || name == "README.md" {
+			t.Errorf("the zip holds %s", name)
+		}
+	}
+	var cfg struct{ Mimic string }
+	if err := json.Unmarshal(files["config.json"], &cfg); err != nil || cfg.Mimic != m.URL {
+		t.Fatalf("config.json: %s", files["config.json"])
+	}
+	var man struct {
+		HostPermissions []string `json:"host_permissions"`
+	}
+	if err := json.Unmarshal(files["manifest.json"], &man); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(man.HostPermissions, m.URL+"/*") || !slices.Contains(man.HostPermissions, "http://localhost/*") {
+		t.Fatalf("host_permissions: %v", man.HostPermissions)
+	}
+	// The same bytes every time.
+	res2, err := http.Get(m.URL + "/passkeys/extension.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, _ := io.ReadAll(res2.Body)
+	_ = res2.Body.Close()
+	if !bytes.Equal(raw, raw2) {
+		t.Fatal("the zip differs between two requests")
+	}
+}
+
+// With passkeys.store, the keychains survive a restart: a second mimic with the same keys and file signs with the passkey
+// the first one made, its counter going on, and the file holds no private key in the clear.
+func TestTheKeychainsFileKeepsThePasskeysOverARestart(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "keychains.json")
+	withStore := func(c *mimic.Config) { withPasskeys(c); c.Passkeys.Store = store }
+	m1 := mimictest.Start(t, withStore)
+	b1 := m1.HandOff("ci-job", []string{actAsB})
+	plugIn(t, m1, b1, tenantB, "alice")
+	st, out := ceremony(t, m1, b1, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-1"))
+	if st != http.StatusOK {
+		t.Fatalf("create: %d %v", st, out)
+	}
+	mk := checkAttestation(t, out, rpHost, rpOrigin)
+	if st, out = ceremony(t, m1, b1, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost)); st != http.StatusOK {
+		t.Fatalf("get: %d %v", st, out)
+	}
+	info, err := os.Stat(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("the file's mode: %v", info.Mode().Perm())
+	}
+	raw, _ := os.ReadFile(store)
+	if bytes.Contains(raw, []byte("PRIVATE")) || !bytes.Contains(raw, []byte(base64.RawURLEncoding.EncodeToString(mk.id))) {
+		t.Fatalf("the file: %s", raw)
+	}
+
+	m2 := mimictest.Start(t, func(c *mimic.Config) { withStore(c); c.Keys = m1.Config.Keys })
+	b2 := m2.HandOff("ci-job", []string{actAsB})
+	plugIn(t, m2, b2, tenantB, "alice")
+	st, out = ceremony(t, m2, b2, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost))
+	if st != http.StatusOK {
+		t.Fatalf("get after the restart: %d %v", st, out)
+	}
+	if _, counter := checkAssertion(t, out, mk, rpHost, rpOrigin, "user-1"); counter != 2 {
+		t.Fatalf("the counter after the restart: %d", counter)
+	}
+	// A deleted passkey stays deleted over a restart.
+	if st, _ := send(t, b2, http.MethodDelete, m2.URL+tenantB+"/passkeys/alice/"+base64.RawURLEncoding.EncodeToString(mk.id), nil); st != http.StatusNoContent {
+		t.Fatalf("delete: %d", st)
+	}
+	m3 := mimictest.Start(t, func(c *mimic.Config) { withStore(c); c.Keys = m1.Config.Keys })
+	b3 := m3.HandOff("ci-job", []string{actAsB})
+	plugIn(t, m3, b3, tenantB, "alice")
+	if st, _ = ceremony(t, m3, b3, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost)); st != http.StatusForbidden {
+		t.Fatalf("get after the delete and a restart: %d", st)
+	}
+}
+
+// mimic does not start on a keychains' file it cannot read, nor when the file's folder takes no new file, and the config
+// takes only an absolute path.
+func TestTheKeychainsFileMustBeReadableAndWritable(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "keychains.json")
+	if err := os.WriteFile(bad, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, store := range map[string]string{
+		"a file that is no keychains' file": bad,
+		"a folder that does not exist":      filepath.Join(dir, "missing", "keychains.json"),
+	} {
+		c := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
+		withPasskeys(c)
+		c.Passkeys.Store = store
+		if _, err := mimic.New(c, mimic.Options{}); err == nil {
+			t.Errorf("%s: mimic started", name)
+		}
+	}
+	for _, store := range []string{"keychains.json", "/var/lib/mimic/", "/var/lib/../mimic/keychains.json"} {
+		c := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
+		withPasskeys(c)
+		c.Passkeys.Store = store
+		if err := c.Check(); err == nil {
+			t.Errorf("store %q: accepted", store)
 		}
 	}
 }
