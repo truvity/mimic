@@ -212,25 +212,38 @@ func (pk *passkeys) list(chain string) []credential {
 }
 
 // add stores a credential. As an authenticator does, a new credential replaces one of the same relying party and user.
+// When the keychains' file cannot be written, the keychain stays as it was, so memory and the file agree.
 func (pk *passkeys) add(chain string, c *credential) error {
 	pk.mu.Lock()
 	defer pk.mu.Unlock()
-	pk.chains[chain] = slices.DeleteFunc(pk.chains[chain], func(o *credential) bool {
+	old := pk.chains[chain]
+	next := slices.DeleteFunc(slices.Clone(old), func(o *credential) bool {
 		return o.RPID == c.RPID && bytes.Equal(o.UserHandle, c.UserHandle)
 	})
-	pk.chains[chain] = append(pk.chains[chain], c)
-	return pk.persistLocked()
+	pk.chains[chain] = append(next, c)
+	if err := pk.persistLocked(); err != nil {
+		pk.chains[chain] = old
+		return err
+	}
+	return nil
 }
 
+// remove deletes a credential and says whether the keychain held it. When the keychains' file cannot be written, the
+// credential stays, in memory as in the file, and the error says so.
 func (pk *passkeys) remove(chain string, id []byte) (bool, error) {
 	pk.mu.Lock()
 	defer pk.mu.Unlock()
-	n := len(pk.chains[chain])
-	pk.chains[chain] = slices.DeleteFunc(pk.chains[chain], func(o *credential) bool { return bytes.Equal(o.ID, id) })
-	if len(pk.chains[chain]) == n {
+	old := pk.chains[chain]
+	next := slices.DeleteFunc(slices.Clone(old), func(o *credential) bool { return bytes.Equal(o.ID, id) })
+	if len(next) == len(old) {
 		return false, nil
 	}
-	return true, pk.persistLocked()
+	pk.chains[chain] = next
+	if err := pk.persistLocked(); err != nil {
+		pk.chains[chain] = old
+		return false, err
+	}
+	return true, nil
 }
 
 // candidates lists the credentials of the keychain for the relying party, among allow when it names any, newest first. It
@@ -249,7 +262,8 @@ func (pk *passkeys) candidates(chain, rpID string, allow [][]byte) []credential 
 }
 
 // pick finds the newest credential of the keychain for the relying party, among allow when it names any, and moves its
-// counter on by one. The error is the keychains' file's, after the counter moved.
+// counter on by one. When the keychains' file cannot be written, the counter stays where it was and the error says so:
+// the caller signs nothing.
 func (pk *passkeys) pick(chain, rpID string, allow [][]byte) (credential, bool, error) {
 	pk.mu.Lock()
 	defer pk.mu.Unlock()
@@ -266,7 +280,11 @@ func (pk *passkeys) pick(chain, rpID string, allow [][]byte) (credential, bool, 
 		return credential{}, false, nil
 	}
 	best.Counter++
-	return *best, true, pk.persistLocked()
+	if err := pk.persistLocked(); err != nil {
+		best.Counter--
+		return credential{}, false, err
+	}
+	return *best, true, nil
 }
 
 // The seal of a private key: AES-256-GCM under the passkey key, bound to the keychain and the credential id.
@@ -997,23 +1015,33 @@ func (t *tenant) handlePKDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cid, err := b64(r.PathValue("credential"))
-	if err != nil || !t.deleteCredential(ses, id, cid) {
+	gone := false
+	if err == nil {
+		if gone, err = t.deleteCredential(ses, id, cid); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error", "error_description": "internal error"})
+			return
+		}
+	}
+	if !gone {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "error_description": "no such credential in this keychain"})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (t *tenant) deleteCredential(ses *session, id *Identity, cid []byte) bool {
+// deleteCredential deletes a credential of the identity's keychain and says whether it was there. The error is the
+// keychains' file's: the credential is then still there, and the caller answers a server error, not a deletion.
+func (t *tenant) deleteCredential(ses *session, id *Identity, cid []byte) (bool, error) {
 	gone, err := t.s.pk.remove(keychainKey(t.cfg.path(), id.Username), cid)
 	if err != nil {
 		t.s.log.Error("mimic: the keychains' file", "error", err.Error())
+		return false, err
 	}
 	if !gone {
-		return false
+		return false, nil
 	}
 	t.s.log.Info("mimic: passkey deleted", "tenant", t.cfg.path(), "identity", id.Username, "credential", enc(cid), "sluis_sub", ses.Sub, "via", ses.Via)
-	return true
+	return true, nil
 }
 
 // cut shortens a string to n bytes for a log line.

@@ -25,8 +25,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 - **`passkeys.store`** keeps the keychains in a file, so that a restart keeps them: the public part in the clear and
   the private key sealed under the passkey key, as in memory. Each change replaces the file whole. mimic does not start
-  on a file it cannot read, or when the file's folder takes no new file. A new `keys.secret` makes the stored
-  passkeys unusable. Not breaking: without it the keychains stay in memory.
+  on a file it cannot read, or when the file's folder takes no new file. A write that fails changes nothing: the
+  registration, the sign-in or the deletion answers `500`, and memory keeps what the file holds, so a passkey a person
+  saw deleted never comes back at a restart. A new `keys.secret` makes the stored passkeys unusable. Not breaking:
+  without it the keychains stay in memory.
 
 - **The extension, ready for a person's install, at `GET /passkeys/extension.zip`**: the files of `extension/` with a
   `config.json` that names this mimic and mimic's own origin among the manifest's host permissions. The passkey page
