@@ -840,3 +840,67 @@ func TestTheKeychainsFileMustBeReadableAndWritable(t *testing.T) {
 		}
 	}
 }
+
+// A write of the keychains' file that fails changes nothing: a registration, a sign-in and a deletion each answer a
+// server error, and memory keeps what the file holds, so a restart brings back nothing that a person saw go.
+func TestAFailedWriteOfTheKeychainsFileChangesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a folder without the write permission")
+	}
+	dir := t.TempDir()
+	store := filepath.Join(dir, "keychains.json")
+	withStore := func(c *mimic.Config) { withPasskeys(c); c.Passkeys.Store = store }
+	m1 := mimictest.Start(t, withStore)
+	b1 := m1.HandOff("ci-job", []string{actAsB})
+	plugIn(t, m1, b1, tenantB, "alice")
+	st, out := ceremony(t, m1, b1, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-1"))
+	if st != http.StatusOK {
+		t.Fatalf("create: %d %v", st, out)
+	}
+	mk := checkAttestation(t, out, rpHost, rpOrigin)
+
+	// The folder takes no new file: every write of the keychains' file fails from here.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	restore := func() {
+		if !restored {
+			restored = true
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(restore)
+	if st, out = ceremony(t, m1, b1, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-2")); st != http.StatusInternalServerError {
+		t.Fatalf("create while the file cannot be written: %d %v", st, out)
+	}
+	if st, out = ceremony(t, m1, b1, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost)); st != http.StatusInternalServerError {
+		t.Fatalf("get while the file cannot be written: %d %v", st, out)
+	}
+	del := m1.URL + tenantB + "/passkeys/alice/" + base64.RawURLEncoding.EncodeToString(mk.id)
+	if st, _ := send(t, b1, http.MethodDelete, del, nil); st != http.StatusInternalServerError {
+		t.Fatalf("delete while the file cannot be written: %d", st)
+	}
+	restore()
+
+	// The failed registration left no passkey, the failed sign-in moved no counter, and the failed deletion kept the
+	// passkey: the next sign-in is user-1's, with the counter at 1.
+	if st, out = ceremony(t, m1, b1, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost)); st != http.StatusOK {
+		t.Fatalf("get after the folder takes files again: %d %v", st, out)
+	}
+	if _, counter := checkAssertion(t, out, mk, rpHost, rpOrigin, "user-1"); counter != 1 {
+		t.Fatalf("the counter after a failed sign-in: %d", counter)
+	}
+	m2 := mimictest.Start(t, func(c *mimic.Config) { withStore(c); c.Keys = m1.Config.Keys })
+	b2 := m2.HandOff("ci-job", []string{actAsB})
+	plugIn(t, m2, b2, tenantB, "alice")
+	st, out = ceremony(t, m2, b2, "get", rpOrigin, rpOrigin+"/login", getOptions(rpHost))
+	if st != http.StatusOK {
+		t.Fatalf("get after a restart: %d %v", st, out)
+	}
+	if _, counter := checkAssertion(t, out, mk, rpHost, rpOrigin, "user-1"); counter != 2 {
+		t.Fatalf("the counter after a restart: %d", counter)
+	}
+}

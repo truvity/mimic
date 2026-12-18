@@ -167,7 +167,14 @@ func (s *Server) pagePasskeysPost(w http.ResponseWriter, r *http.Request) {
 	case "delete":
 		p := s.pk.plugOf(ses, s.now())
 		cid, err := b64(f.Get("credential"))
-		if p == nil || err != nil || !p.tenant.deleteCredential(ses, p.tenant.identity(p.identity), cid) {
+		gone := false
+		if p != nil && err == nil {
+			if gone, err = p.tenant.deleteCredential(ses, p.tenant.identity(p.identity), cid); err != nil {
+				http.Error(w, "internal error: the passkey is not deleted", http.StatusInternalServerError)
+				return
+			}
+		}
+		if !gone {
 			http.Error(w, "no such credential in the plugged keychain", http.StatusNotFound)
 			return
 		}
