@@ -860,14 +860,14 @@ func TestAFailedWriteOfTheKeychainsFileChangesNothing(t *testing.T) {
 	mk := checkAttestation(t, out, rpHost, rpOrigin)
 
 	// The folder takes no new file: every write of the keychains' file fails from here.
-	if err := os.Chmod(dir, 0o500); err != nil {
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // a folder: read and search, no write, so it takes no new file
 		t.Fatal(err)
 	}
 	restored := false
 	restore := func() {
 		if !restored {
 			restored = true
-			if err := os.Chmod(dir, 0o700); err != nil {
+			if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder: back to t.TempDir's own mode
 				t.Fatal(err)
 			}
 		}
