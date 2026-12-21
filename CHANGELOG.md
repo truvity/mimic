@@ -52,6 +52,13 @@ follow [Semantic Versioning](https://semver.org/).
   show each host's tenants. To migrate, add `tenants` to every entry with `paths` in the same change that moves the
   image pin: this mimic refuses such an entry without it, and an older mimic refuses the new key.
 
+### Build
+
+- **A CI job, `browser`, runs the extension in headless Chromium** against a local mimic (`just browser`): a
+  registration and a sign-in that a relying party checks, a page off the allow-list left to the browser, and the
+  refusal of a keychain of a tenant that the host is not bound to. The Chromium is Playwright's build, pinned by
+  Playwright's version in the Justfile. `check` needs the new job. Not breaking: nothing of the image or the API changes.
+
 ### Moved from sluis
 
 - **mimic is its own repository.** It moved from `tools/mimic` of [sluis](https://github.com/truvity/sluis) at commit

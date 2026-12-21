@@ -18,7 +18,7 @@ Thank you for helping. People and AI agents follow the same rules. [AGENTS.md](A
 
 - One change per branch, against `master`. The repository merges by rebase only: do not merge `master` into a branch; rebase it when it must catch up.
 - A pull request that changes code, flags, config keys or the build adds its entry under `Unreleased` in [CHANGELOG.md](CHANGELOG.md); a pull request of documents only does not. A breaking change says so in bold and says how a deployment migrates.
-- Every pull request runs the `check` job of [ci.yaml](.github/workflows/ci.yaml). It passes when every other job passed: the lints, the build, the unit tests and the example config, and the known vulnerabilities. Run it all locally with `devbox run -- just check`.
+- Every pull request runs the `check` job of [ci.yaml](.github/workflows/ci.yaml). It passes when every other job passed: the lints, the build, the unit tests and the example config, the known vulnerabilities, and the extension in headless Chromium. Run it all locally with `devbox run -- just check browser`; `browser` installs Playwright's pinned Chromium unless `MIMIC_CHROMIUM` names one (Chromium, not branded Chrome).
 
 ## Changes that need the deployment's review
 
