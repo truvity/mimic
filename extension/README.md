@@ -52,3 +52,5 @@ Loading this folder from a checkout works too. Then set mimic's address on the o
 5. Drive the relying party's pages.
 
 Automated runs use Chromium only (ADR 0057). Firefox is not built yet.
+
+mimic's own CI does this in `TestTheExtensionInHeadlessChromium` (`browser_test.go`, `just browser`): it loads the extension as mimic serves it, on a relying party page on `localhost`, and checks a registration and a sign-in, a page off the allow-list, and the refusal of a keychain of a tenant that the host is not bound to.

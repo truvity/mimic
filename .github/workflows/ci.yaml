@@ -52,10 +52,23 @@ jobs:
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just vuln
 
+  # The extension in headless Chromium against a local mimic. The Chromium is Playwright's build, pinned by Playwright's
+  # version in the Justfile: branded Chrome ignores --load-extension since version 137.
+  browser:
+    name: the extension in headless Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - run: devbox run -- just browser-deps browser
+
   check:
     name: check
     if: ${{ always() }}
-    needs: [lint, test, vuln]
+    needs: [lint, test, vuln, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

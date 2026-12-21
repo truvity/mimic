@@ -5,7 +5,12 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# Everything CI runs.
+# Playwright's build of Chromium, which `browser` installs when MIMIC_CHROMIUM names none: Playwright's version pins
+# it, and its Chromium is this revision. Not branded Chrome, which ignores --load-extension since version 137.
+playwright := "1.50.1"
+chromium_revision := "1155"
+
+# Everything CI runs, but the browser job: `just browser-deps browser`.
 check: lint build test check-example vuln
 
 # Build the executable into bin/mimic. MIMIC_VERSION sets the version `mimic version` prints; without it, 0.0.0-dev.
@@ -53,3 +58,22 @@ lint:
 # Known vulnerabilities in the dependencies.
 vuln:
     govulncheck ./...
+
+# The extension in headless Chromium against a local mimic: a registration and a sign-in that it carries, a page off the
+# allow-list that it leaves to the browser, and a keychain of a tenant that the host is not bound to, refused. With
+# MIMIC_CHROMIUM unset, it installs Playwright's pinned Chromium and uses that.
+browser:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    chromium="${MIMIC_CHROMIUM:-}"
+    if [ -z "$chromium" ]; then
+      npx --yes "playwright@{{ playwright }}" install chromium
+      dir="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium-{{ chromium_revision }}"
+      chromium=$(find "$dir" -type f -name chrome -perm -u+x | head -n 1)
+      [ -n "$chromium" ] || { echo "browser: no Chromium under $dir after the install" >&2; exit 1; }
+    fi
+    MIMIC_CHROMIUM="$chromium" go test -count=1 -v -run '^TestTheExtensionInHeadlessChromium$' .
+
+# The system libraries of Playwright's Chromium, on a Debian or Ubuntu runner; it runs apt-get with sudo.
+browser-deps:
+    npx --yes "playwright@{{ playwright }}" install-deps chromium
