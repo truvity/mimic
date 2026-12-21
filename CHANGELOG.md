@@ -41,6 +41,17 @@ follow [Semantic Versioning](https://semver.org/).
   realm). Not breaking: it is off by default. The `mimic: code issued` log line gains `act_as`, the group that admitted
   the code.
 
+### Changed
+
+- **Breaking for the deployment: a primary passkey host binds its tenants.** The new key `passkeys.hosts[].tenants`
+  names the tenants whose keychains may register and sign on the host, each as `<profile>/<name>`. An entry with
+  `paths` must name at least one; on a `whole_host` entry it is optional, and none means every tenant. `mimic check`
+  refuses a primary entry without it, a tenant the config does not hold, and a tenant listed twice. mimic refuses a
+  registration or a sign-in with a keychain of a tenant the host does not name: `403 NotAllowedError`, and the audit
+  line `mimic: refused, the keychain's tenant is not bound to this host`. `GET /passkeys/hosts` and the passkey page
+  show each host's tenants. To migrate, add `tenants` to every entry with `paths` in the same change that moves the
+  image pin: this mimic refuses such an entry without it, and an older mimic refuses the new key.
+
 ### Moved from sluis
 
 - **mimic is its own repository.** It moved from `tools/mimic` of [sluis](https://github.com/truvity/sluis) at commit

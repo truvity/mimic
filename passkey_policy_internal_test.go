@@ -48,9 +48,12 @@ func TestThePasskeyHostSuffixListTakesTheTableAndNoOtherHost(t *testing.T) {
 	}
 }
 
+// The table is the extension's too, which knows no tenants: each entry here binds one known tenant, so that the shape
+// of its pages alone decides. TestAHostBindsItsTenants in passkey_test.go holds the tenants.
 func TestAnEntryNamesItsPagesOneWayAndNoPathsNeverMeansTheWholeHost(t *testing.T) {
 	for _, c := range readPolicyTable(t).Entries {
-		errs := (&Passkeys{Hosts: []PasskeyHost{c.Entry}}).check()
+		c.Entry.Tenants = []string{"google/example"}
+		errs := (&Passkeys{Hosts: []PasskeyHost{c.Entry}}).check(map[string]bool{"/google/example": true})
 		if (len(errs) == 0) != c.OK {
 			t.Errorf("entry %+v: errors %v, want accepted=%v", c.Entry, errs, c.OK)
 		}
