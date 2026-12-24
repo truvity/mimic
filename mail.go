@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// The virtual mailboxes (ADR 0057, "Virtual mailboxes"). Each fixed identity of a tenant has one mailbox,
-// <its e-mail local part>@<the tenant's mail domain>: the same local part as the identity's `email` claim, so the mail
-// that a realm sends to a brokered identity lands in that identity's mailbox. Every other address at the tenant's mail
+// The virtual mailboxes (ADR 0057, "Virtual mailboxes"). Each fixed identity of a tenant has, for each subject that
+// uses it, one mailbox, <the local part of its `email` claim for that subject>@<the tenant's mail domain>, so the mail
+// that a realm sends to a brokered identity lands in the mailbox of the caller who signed in as it. Every other address at the tenant's mail
 // domain has a mailbox too, the catch-all: a test that registers a new user at a realm, under an address of its own
 // such as <run-id>@<mail domain>, reads that user's mail there. mimic reads the mail from Mailpit (mailpit.go) and
 // serves it under the tenant's issuer path, to a session that holds the tenant's act-as group, as the authorization
@@ -40,8 +40,10 @@ import (
 // deleted only when its To, Cc or Bcc holds the mailbox's exact address. Each read, delete and refusal is logged with
 // the real subject, as a code is.
 
-// mailboxOf is the address of an identity's mailbox.
-func (t *tenant) mailboxOf(id *Identity) string { return id.Email + "@" + t.cfg.MailDomain }
+// mailboxOf is the address of an identity's mailbox for one subject of the stable sluis.
+func (t *tenant) mailboxOf(id *Identity, sluisSub string) string {
+	return t.localPart(id, sluisSub) + "@" + t.cfg.MailDomain
+}
 
 // mailbox is one mailbox of a tenant: a fixed identity's, or the catch-all mailbox of one address.
 type mailbox struct {
@@ -50,8 +52,8 @@ type mailbox struct {
 	key      string    // its name in a page's path: the identity's username, or the address
 }
 
-func (t *tenant) identityMailbox(id *Identity) mailbox {
-	return mailbox{address: t.mailboxOf(id), identity: id, key: id.Username}
+func (t *tenant) identityMailbox(id *Identity, sluisSub string) mailbox {
+	return mailbox{address: t.mailboxOf(id, sluisSub), identity: id, key: id.Username}
 }
 
 // The local part of a catch-all address: a conservative subset of RFC 5321's dot-atom (section 4.1.2), letters,
@@ -73,12 +75,12 @@ func (t *tenant) addressMailbox(raw string) (mailbox, bool) {
 }
 
 // mailboxNamed resolves a page's {mailbox}: an address when it holds an '@', which no username does, else an identity.
-func (t *tenant) mailboxNamed(name string) (mailbox, bool) {
+func (t *tenant) mailboxNamed(name, sluisSub string) (mailbox, bool) {
 	if strings.Contains(name, "@") {
 		return t.addressMailbox(name)
 	}
 	if id := t.identity(name); id != nil {
-		return t.identityMailbox(id), true
+		return t.identityMailbox(id, sluisSub), true
 	}
 	return mailbox{}, false
 }
@@ -206,7 +208,7 @@ func (t *tenant) apiAccess(w http.ResponseWriter, r *http.Request) (*session, ma
 		mailError(w, http.StatusNotFound, "not_found", "no such identity in this tenant")
 		return nil, mailbox{}, false
 	}
-	return ses, t.identityMailbox(id), true
+	return ses, t.identityMailbox(id, ses.Sub), true
 }
 
 // sinkFailed answers a request that Mailpit could not serve.
@@ -444,7 +446,7 @@ func (t *tenant) pageAccess(w http.ResponseWriter, r *http.Request, one bool) (*
 		return ses, mailbox{}, true
 	}
 	name := r.PathValue("mailbox")
-	b, ok := t.mailboxNamed(name)
+	b, ok := t.mailboxNamed(name, ses.Sub)
 	if !ok {
 		if strings.Contains(name, "@") {
 			t.refuseAddress(ses, name)
@@ -458,7 +460,8 @@ func (t *tenant) pageAccess(w http.ResponseWriter, r *http.Request, one bool) (*
 }
 
 func (t *tenant) pageMailboxes(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := t.pageAccess(w, r, false); !ok {
+	ses, _, ok := t.pageAccess(w, r, false)
+	if !ok {
 		return
 	}
 	type box struct{ Href, Name, Address string }
@@ -468,7 +471,7 @@ func (t *tenant) pageMailboxes(w http.ResponseWriter, r *http.Request) {
 	}{Title: "mailboxes", Issuer: t.issuer, Domain: t.cfg.MailDomain, Self: t.cfg.path() + "/mail"}
 	for i := range t.cfg.Identities {
 		id := &t.cfg.Identities[i]
-		data.Boxes = append(data.Boxes, box{Href: t.cfg.path() + "/mail/" + url.PathEscape(id.Username), Name: id.Name, Address: t.mailboxOf(id)})
+		data.Boxes = append(data.Boxes, box{Href: t.cfg.path() + "/mail/" + url.PathEscape(id.Username), Name: id.Name, Address: t.mailboxOf(id, ses.Sub)})
 	}
 	pageHeaders(w)
 	_ = mailboxesPage.Execute(w, data)

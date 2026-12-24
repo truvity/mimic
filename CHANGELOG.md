@@ -5,6 +5,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- **Breaking: each caller of an identity has its own e-mail address**, `<email>+<tag>@<domain>` instead of
+  `<email>@<domain>`. The tag is a keyed hash of the caller, the tenant and the identity, like `sub`, so it is stable
+  and does not name the caller. Before, two callers of one identity sent one address with two subjects, and a relying
+  party that holds an address once refused the second. How a deployment migrates:
+  - a test that compares the address with `<identity>@` must accept `<identity>+` instead;
+  - read a mailbox's address from `mailbox` in the answer of `GET /mailboxes/{identity}/messages`; the identity
+    mailbox is now the caller's own, and the plain address is one of the catch-all;
+  - users that a relying party already made keep working: `sub` is unchanged, so their link holds;
+  - a configured `email` (or `username`) longer than 51 characters is refused.
+
 ### Added
 
 - **Virtual passkey keychains** (sluis ADR 0057, step 1, and the draft amendment that allows a primary host of development

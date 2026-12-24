@@ -303,11 +303,18 @@ func (t *tenant) handleToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// localPart is the local part of an identity's e-mail address for one subject of the stable sluis:
+// <the identity's configured local part>+<tag>. A relying party holds an e-mail address once, so two subjects that use
+// one identity must not send the same address, as they do not send the same `sub`.
+func (t *tenant) localPart(id *Identity, sluisSub string) string {
+	return id.Email + "+" + t.s.keys.emailTag(sluisSub, t.cfg.path(), id.Username)
+}
+
 // claims are the claims of an identity for the subject acting as it, shaped by the tenant's profile (ADR 0054, "One
 // issuer per profile and tenant").
 func (t *tenant) claims(id *Identity, actor *session) map[string]any {
 	k := t.s.keys
-	email := id.Email + "@" + t.cfg.Domain
+	email := t.localPart(id, actor.Sub) + "@" + t.cfg.Domain
 	groups := id.Groups
 	if groups == nil {
 		groups = []string{}

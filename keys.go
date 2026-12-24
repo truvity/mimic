@@ -155,6 +155,16 @@ func (k *keys) subjectOf(sluisSub, tenant, username string) string {
 	return base64.RawURLEncoding.EncodeToString(mac(k.subject, "sub", sluisSub, tenant, username))
 }
 
+// emailTagLen is the length of the tag that makes the e-mail address of an identity the caller's own.
+const emailTagLen = 12
+
+// emailTag is that tag: a keyed hash of the same inputs as `sub`, so it is the same on every run while the secret
+// stays, and different for every caller, tenant and identity. It is keyed, so the address does not say who the caller
+// is, and nobody without the secret can test a guess.
+func (k *keys) emailTag(sluisSub, tenant, username string) string {
+	return hex.EncodeToString(mac(k.subject, "email", sluisSub, tenant, username))[:emailTagLen]
+}
+
 // uuidOf is a stable UUID (RFC 9562 version 8) of the parts, for Entra's `tid` and `oid`.
 func (k *keys) uuidOf(parts ...string) string {
 	b := mac(k.subject, append([]string{"uuid"}, parts...)...)[:16]
