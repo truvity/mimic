@@ -17,6 +17,10 @@ follow [Semantic Versioning](https://semver.org/).
   - users that a relying party already made keep working: `sub` is unchanged, so their link holds;
   - a configured `email` (or `username`) longer than 51 characters is refused.
 
+- **`<username>+<run id>` is a test user of its own**, without configuration, wherever a username is taken: for a test
+  that needs a user a relying party has not seen. It has the configured identity's name, groups and rights, and its own
+  `sub` and e-mail. The run id is 1 to 32 lower-case letters, digits and `-`. Not breaking.
+
 ### Added
 
 - **Virtual passkey keychains** (sluis ADR 0057, step 1, and the draft amendment that allows a primary host of development
