@@ -63,6 +63,14 @@ Any other request is refused back to the relying party:
 
 With a session, the person is signed in and only the choice of an identity is missing, so a silent request gets `account_selection_required` (OpenID Connect Core 1.0, section 3.1.2.6), not `login_required`.
 
+## A user of its own for each run
+
+`<username>+<run id>` names a new test user with no config, such as `alice+run-42`, wherever a username is taken: the `login_hint`, a mailbox and a keychain. `<username>` is a configured identity, and the run id is 1 to 32 lower-case letters, digits and `-`. The user has the configured identity's name and groups, and the same group admits to it: nothing more, nothing less. Its `sub` and its e-mail are its own, so a relying party sees a user it does not know, and a test of a first sign-in can run again. Anything else after the `+` is no identity.
+
+mimic keeps nothing for such a user, except the passkeys and mail that the run makes. A run that registers passkeys deletes them when it ends: a keychain of a run stays until then, or until a restart of a mimic without `passkeys.store`. Users that a relying party made for runs stay there; removing them is the deployment's job.
+
+In a query string, write the `+` as `%2B`; a bare `+` is read as a space.
+
 ## Config
 
 ```yaml
