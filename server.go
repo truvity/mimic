@@ -30,12 +30,14 @@ type Server struct {
 	keys    *keys
 	sluis   *stable
 	tenants map[string]*tenant // by path, "/<profile>/<tenant>"
-	secure  bool
-	now     func() time.Time
-	log     *slog.Logger
-	mux     *http.ServeMux
-	mail    *mailpit  // nil when the mailboxes are off
-	pk      *passkeys // nil when the passkeys are off
+	// notReady is why a tenant is not served, by path (notready.go); set by New and never after.
+	notReady map[string]error
+	secure   bool
+	now      func() time.Time
+	log      *slog.Logger
+	mux      *http.ServeMux
+	mail     *mailpit  // nil when the mailboxes are off
+	pk       *passkeys // nil when the passkeys are off
 
 	mu    sync.Mutex
 	codes map[string]*grant
@@ -47,7 +49,9 @@ type Server struct {
 }
 
 // New checks the config and makes the server. It refuses a config whose environment is not "devel" (ADR 0054,
-// decision 3), and it reads every key and secret now, so a missing one fails the start and not a sign-in.
+// decision 3), and it reads every key and secret now, so a missing one shows at the start and not at a sign-in: a key
+// of mimic's own, or its secret at the stable sluis, fails the start; a client secret of a tenant leaves that tenant not
+// ready (notready.go).
 func New(cfg *Config, o Options) (*Server, error) {
 	if cfg == nil {
 		return nil, errors.New("no config")
@@ -72,7 +76,7 @@ func New(cfg *Config, o Options) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		cfg: cfg, keys: k, tenants: map[string]*tenant{}, secure: strings.HasPrefix(cfg.PublicURL, "https://"),
+		cfg: cfg, keys: k, tenants: map[string]*tenant{}, notReady: map[string]error{}, secure: strings.HasPrefix(cfg.PublicURL, "https://"),
 		now: o.Now, log: o.Logger, codes: map[string]*grant{},
 	}
 	s.sluis = &stable{cfg: cfg.Sluis, http: o.HTTPClient, now: o.Now}
@@ -86,9 +90,16 @@ func New(cfg *Config, o Options) (*Server, error) {
 	for i := range cfg.Tenants {
 		t, err := newTenant(s, &cfg.Tenants[i])
 		if err != nil {
-			return nil, fmt.Errorf("tenants[%d]: %w", i, err)
+			path := cfg.Tenants[i].path()
+			s.notReady[path] = fmt.Errorf("tenants[%d] (%s): %w", i, path, err)
+			s.log.Error("mimic: a tenant is not ready: a client secret of it cannot be read; the other tenants are served",
+				"tenant", path, "error", err)
+			continue
 		}
 		s.tenants[t.cfg.path()] = t
+	}
+	if len(s.tenants) == 0 {
+		return nil, fmt.Errorf("no tenant is ready: %w", s.NotReady())
 	}
 	if cfg.Mail.Enabled() {
 		s.mail = newMailpit(cfg.Mail.MailpitURL)
@@ -127,7 +138,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routes() {
 	m := http.NewServeMux()
-	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	m.HandleFunc("GET /healthz", s.healthz)
+	for p := range s.notReady {
+		m.HandleFunc(p+"/", handleNotReady)
+	}
 	m.HandleFunc("GET /login", s.handleLogin)
 	m.HandleFunc("GET /callback", s.handleCallback)
 	m.HandleFunc("POST /session", s.handleHandoff)

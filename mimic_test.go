@@ -894,11 +894,10 @@ func TestTheExampleConfigParses(t *testing.T) {
 	}
 }
 
-// A secret that the config names and mimic cannot read stops the start: mimic never runs a client with an empty
-// secret, or as a public client in place of a confidential one. That holds for each relying party's secret and for
-// mimic's own secret at the stable sluis, whatever the source: an unset or empty variable, a missing file, or a file
-// with nothing but a newline.
-func TestASecretThatCannotBeReadStopsTheStart(t *testing.T) {
+// mimic never runs a client with an empty secret, or as a public client in place of a confidential one, whatever the
+// source: an unset or empty variable, a missing file, or a file with nothing but a newline. A relying party's secret
+// that it cannot read leaves that client's tenant not served; mimic's own secret at the stable sluis stops the start.
+func TestASecretThatCannotBeReadIsNeverEmpty(t *testing.T) {
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty")
 	newline := filepath.Join(dir, "newline")
@@ -924,8 +923,14 @@ func TestASecretThatCannotBeReadStopsTheStart(t *testing.T) {
 				c := mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
 				set(c, source)
 				srv, err := mimic.New(c, mimic.Options{})
-				if err == nil || srv != nil {
-					t.Fatalf("started with %s from %s", who, how)
+				if srv != nil {
+					err = srv.NotReady()
+					if c.Sluis.ClientSecret == source {
+						t.Fatalf("started with %s from %s", who, how)
+					}
+				}
+				if err == nil {
+					t.Fatalf("the secret of %s from %s was taken", who, how)
 				}
 				if strings.Contains(err.Error(), mimictest.ClientSecret) {
 					t.Fatalf("the error names a secret: %v", err)
