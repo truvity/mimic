@@ -227,7 +227,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the sign-in was refused", http.StatusForbidden)
 		return
 	}
-	if err := s.startSession(w, sub, viaPerson); err != nil {
+	if err := s.startSession(w, sub, viaPerson, choice{}); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -236,7 +236,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleHandoff takes a CI job's token of the stable sluis, got by workload identity for mimic's audience, and answers
-// with the session cookie.
+// with the session cookie. Its body may name the identity that the session signs in as (handoff.go).
 func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || raw == "" {
@@ -251,11 +251,17 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the token was refused", http.StatusUnauthorized)
 		return
 	}
-	if err := s.startSession(w, sub, viaCI); err != nil {
+	c, no := s.choiceOf(w, r, sub.Groups)
+	if no != nil {
+		s.log.Info("mimic: a hand-off was refused", "reason", no.reason, "sluis_sub", sub.Sub)
+		http.Error(w, no.reason, no.status)
+		return
+	}
+	if err := s.startSession(w, sub, viaCI, c); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	s.log.Info("mimic: session started", "via", viaCI, "sluis_sub", sub.Sub)
+	s.log.Info("mimic: session started", "via", viaCI, "sluis_sub", sub.Sub, "tenant", c.Tenant, "identity", c.Identity)
 	w.WriteHeader(http.StatusNoContent)
 }
 
