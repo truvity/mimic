@@ -57,6 +57,13 @@ follow [Semantic Versioning](https://semver.org/).
   realm). Not breaking: it is off by default. The `mimic: code issued` log line gains `act_as`, the group that admitted
   the code.
 
+- **`POST /session` may name the identity**, `{"tenant": "/<profile>/<tenant>", "identity": "<username>"}` as JSON. An
+  authorization request of that tenant with no `login_hint` then signs in as it, for a relying party that does not pass
+  the hint on. It is refused unless the session could ask for the identity by hint: `403` without the tenant's `act_as`,
+  `404` for an unknown tenant or identity, and then no session starts. The `mimic: session started` log line gains
+  `tenant` and `identity`. Not breaking: a hand-off with no body is as before; one with a body that is not this JSON,
+  which was ignored before, is now refused.
+
 ### Moved from sluis
 
 - **mimic is its own repository.** It moved from `tools/mimic` of [sluis](https://github.com/truvity/sluis) at commit

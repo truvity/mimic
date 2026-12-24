@@ -32,6 +32,7 @@ type session struct {
 	Via    string   `json:"via"` // viaPerson or viaCI
 	Auth   int64    `json:"auth"`
 	Exp    int64    `json:"exp"`
+	Chosen choice   `json:"chosen,omitzero"` // the identity named at POST /session (handoff.go)
 }
 
 // login is what the sign-in cookie carries between /login and /callback.
@@ -82,10 +83,10 @@ func (s *Server) clearCookie(w http.ResponseWriter, name string) {
 }
 
 // startSession sets the session cookie for a subject of the stable sluis.
-func (s *Server) startSession(w http.ResponseWriter, sub *subject, via string) error {
+func (s *Server) startSession(w http.ResponseWriter, sub *subject, via string, c choice) error {
 	now := s.now()
 	exp := now.Add(s.cfg.SessionTTL)
-	v, err := s.keys.seal(SessionCookie, session{SID: random(16), Sub: sub.Sub, Groups: sub.Groups, Via: via, Auth: now.Unix(), Exp: exp.Unix()})
+	v, err := s.keys.seal(SessionCookie, session{SID: random(16), Sub: sub.Sub, Groups: sub.Groups, Via: via, Auth: now.Unix(), Exp: exp.Unix(), Chosen: c})
 	if err != nil {
 		return err
 	}
