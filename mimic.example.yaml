@@ -19,8 +19,8 @@ tenants:
     domain: example-a.test             # under .test or .example only
     # mail_domain defaults to domain: the identities' mailboxes are <email>@<mail_domain>
     # act_as defaults to devel:shared:keycloak:example-a:act-as: only a caller that holds the group may use the identities.
-    # keychains_for_any_caller: true opens the identities' keychains and mailboxes to every caller that passed the door
-    # (a valid sluis token for mimic's audience); a code still needs act_as. Example-b below uses it.
+    # keychain_groups: further groups whose holders may use the keychains and mailboxes, but get no code; empty by
+    # default. Example-b below names one CI job.
     clients:
       - id: idp-staff-example-a
         redirect_uris: [https://idp.devel.example.com/realms/staff-example-a/broker/mimic-entra-example-a/endpoint]
@@ -31,7 +31,7 @@ tenants:
   - name: example-b
     profile: google
     domain: example-b.test
-    keychains_for_any_caller: true
+    keychain_groups: [devel:ci-example-signin-tests:job]
     clients:
       - id: idp-staff-example-b
         redirect_uris: [https://idp.devel.example.com/realms/staff-example-b/broker/mimic-google-example-b/endpoint]

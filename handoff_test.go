@@ -80,7 +80,7 @@ func TestTheSessionsChoiceStandsForAMissingHint(t *testing.T) {
 func TestAChoiceThatAHintCouldNotAskForIsRefused(t *testing.T) {
 	m := mimictest.Start(t, func(c *mimic.Config) {
 		withPasskeys(c)
-		c.Tenants[0].KeychainsForAnyCaller = true
+		c.Tenants[0].KeychainGroups = []string{ciGroup}
 	})
 	for name, c := range map[string]struct {
 		groups      []string
