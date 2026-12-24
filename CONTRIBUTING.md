@@ -47,7 +47,7 @@ mimic writes JSON lines to standard error. These are its audit records; `sluis_s
 
 | Message | When | Fields |
 | --- | --- | --- |
-| `mimic: session started` | A person's sign-in at the stable sluis, or a CI job's hand-off at `POST /session` | `via`, `sluis_sub` |
+| `mimic: session started` | A person's sign-in at the stable sluis, or a CI job's hand-off at `POST /session` | `via`, `sluis_sub`; of a hand-off also `tenant` and `identity`, empty when it named none |
 | `mimic: a person's sign-in was refused` | The stable sluis's ID token failed a check | `reason` |
 | `mimic: a hand-off was refused` | A CI job's token failed a check | `reason` |
 | `mimic: code issued` | An authorization code for an identity | `tenant`, `identity`, `sluis_sub`, `via`, `act_as` (the tenant's group, which admitted the code) |

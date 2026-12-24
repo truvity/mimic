@@ -122,8 +122,8 @@ func (t *tenant) identity(username string) *Identity {
 // handleAuthorize is the authorization endpoint: the code flow with PKCE S256 only. The client and the redirect URI
 // are checked first, and an error before that is shown here, never sent to an unchecked address (RFC 6749 section
 // 4.1.2.1). Without a session, the person signs in at the stable sluis first. The identity is the login_hint, or the
-// tenant's one identity, or the one the person picks on the chooser (chooser.go); the session's groups must hold the
-// tenant's act-as group.
+// one the session chose for this tenant at POST /session (handoff.go), or the tenant's one identity, or the one the
+// person picks on the chooser (chooser.go); the session's groups must hold the tenant's act-as group.
 func (t *tenant) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	cl := t.client(q.Get("client_id"))
@@ -170,7 +170,11 @@ func (t *tenant) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id *Identity
-	switch hint := q.Get("login_hint"); {
+	hint := q.Get("login_hint")
+	if hint == "" && ses.Chosen.Tenant == t.cfg.path() {
+		hint = ses.Chosen.Identity
+	}
+	switch {
 	case hint != "":
 		id = t.identity(hint)
 		if id == nil {
