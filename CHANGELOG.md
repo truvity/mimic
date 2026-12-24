@@ -53,3 +53,13 @@ follow [Semantic Versioning](https://semver.org/).
   and nothing else. `mimic version` prints `mimic <version>`.
 - The Go module is `github.com/truvity/mimic`, with no dependency on the sluis module: the version package is
   `internal/version`, and the RFC 8725 test vectors are `internal/jwtbcp`, both copied from sluis.
+
+### Fixed
+
+- **One tenant's missing client secret no longer stops mimic.** Before, a source that could not be read, or was empty,
+  failed the start for every tenant. Now that tenant alone is not ready: an error log names it, every path under its
+  issuer answers `503`, and `/healthz` still answers `200` with a line `not ready: /<profile>/<tenant>`. mimic still
+  never runs a client without its secret. It does not start when no tenant is ready, or without its own keys and its
+  secret at the stable sluis, and `mimic check` still fails on any unreadable secret. A tenant becomes ready at the next
+  restart. A deployment that mounts each secret as a required variable or volume must make it optional, or the platform
+  still holds the whole process back.
