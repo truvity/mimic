@@ -219,17 +219,19 @@ func TestACIJobReadsAVerifyEmailMail(t *testing.T) {
 	html := `<p>Someone has created an account with this email address.</p><p><a href="` +
 		strings.ReplaceAll(verifyLink, "&", "&amp;") + `" rel="nofollow">Link to e-mail address verification</a></p>`
 	text := "Someone has created an account with this email address.\n\n" + verifyLink + "\n\nThis link will expire within 5 minutes.\n"
-	id := f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, "Verify email", text, html)
-	other := f.add("no-reply@example-a.test", []string{"bob.builder@example-a.test"}, nil, "For Bob", "hi bob", "")
+	alice := own(t, m, issuer, actA, "ci-job-1", "alice")
+	bob := own(t, m, issuer, actA, "ci-job-1", "bob")
+	id := f.add("no-reply@example-a.test", []string{alice}, nil, "Verify email", text, html)
+	other := f.add("no-reply@example-a.test", []string{bob}, nil, "For Bob", "hi bob", "")
 
 	b := m.HandOff("ci-job-1", []string{actA})
 	l := list(t, b, issuer, "alice")
-	if l.Mailbox != "alice@example-a.test" || len(l.Messages) != 1 || l.Messages[0].ID != id || l.Messages[0].Subject != "Verify email" ||
+	if l.Mailbox != alice || len(l.Messages) != 1 || l.Messages[0].ID != id || l.Messages[0].Subject != "Verify email" ||
 		l.Messages[0].From.Address != "no-reply@example-a.test" || l.Messages[0].Received != "2026-11-30T09:00:00Z" {
 		t.Fatalf("alice's mailbox is %+v", l)
 	}
 	// Bob's mailbox holds his mail under his e-mail local part, bob.builder, not his username.
-	if l := list(t, b, issuer, "bob"); l.Mailbox != "bob.builder@example-a.test" || len(l.Messages) != 1 || l.Messages[0].ID != other {
+	if l := list(t, b, issuer, "bob"); l.Mailbox != bob || untagged(bob) != "bob.builder@example-a.test" || len(l.Messages) != 1 || l.Messages[0].ID != other {
 		t.Fatalf("bob's mailbox is %+v", l)
 	}
 
@@ -241,8 +243,8 @@ func TestACIJobReadsAVerifyEmailMail(t *testing.T) {
 	if err := json.Unmarshal(body, &msg); err != nil {
 		t.Fatal(err)
 	}
-	if msg.ID != id || msg.Mailbox != "alice@example-a.test" || msg.Text != text || msg.HTML != html || msg.Truncated ||
-		msg.Date != "2026-11-30T09:00:00Z" || len(msg.To) != 1 || msg.To[0].Address != "alice@example-a.test" {
+	if msg.ID != id || msg.Mailbox != alice || msg.Text != text || msg.HTML != html || msg.Truncated ||
+		msg.Date != "2026-11-30T09:00:00Z" || len(msg.To) != 1 || msg.To[0].Address != alice {
 		t.Fatalf("the message is %+v", msg)
 	}
 	if !slices.Equal(msg.Links, []string{verifyLink}) {
@@ -274,14 +276,16 @@ func TestACIJobReadsAVerifyEmailMail(t *testing.T) {
 func TestATenantNeverSeesAnotherTenantsMail(t *testing.T) {
 	m, f := startMail(t)
 	issuerA, issuerB := m.Issuer(mimic.ProfileEntra, "example-a"), m.Issuer(mimic.ProfileGoogle, "example-b")
-	mine := f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, "mine", "a", "")
-	cc := f.add("no-reply@example-a.test", []string{"someone@example-a.test"}, []string{"Alice@Example-A.test"}, "cc", "c", "")
-	theirs := f.add("no-reply@example-b.test", []string{"alice@example-b.test"}, nil, "theirs", "b", "")
-	// Mailpit's search matches a substring: each of these is found by "addressed:alice@example-a.test".
+	alice := own(t, m, issuerA, actA, "ci-job-a", "alice")
+	aliceB := own(t, m, issuerB, actB, "ci-job-b", "alice")
+	mine := f.add("no-reply@example-a.test", []string{alice}, nil, "mine", "a", "")
+	cc := f.add("no-reply@example-a.test", []string{"someone@example-a.test"}, []string{strings.ToUpper(alice)}, "cc", "c", "")
+	theirs := f.add("no-reply@example-b.test", []string{aliceB}, nil, "theirs", "b", "")
+	// Mailpit's search matches a substring: each of these is found by "addressed:<alice's address>".
 	lookalikes := []string{
-		f.add("no-reply@example-a.test", []string{"malice@example-a.test"}, nil, "lookalike", "x", ""),
-		f.add("no-reply@example-a.test", []string{"alice@example-a.test.example"}, nil, "lookalike", "x", ""),
-		f.add("alice@example-a.test", []string{"carol@example-b.test"}, nil, "from alice", "x", ""),
+		f.add("no-reply@example-a.test", []string{"m" + alice}, nil, "lookalike", "x", ""),
+		f.add("no-reply@example-a.test", []string{alice + ".example"}, nil, "lookalike", "x", ""),
+		f.add(alice, []string{"carol@example-b.test"}, nil, "from alice", "x", ""),
 	}
 
 	a := m.HandOff("ci-job-a", []string{actA})
@@ -341,7 +345,7 @@ func TestTheMailPageEscapesWhatMailpitSends(t *testing.T) {
 	issuer := m.Issuer(mimic.ProfileEntra, "example-a")
 	evil := `<script>alert(1)</script><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a>` +
 		`<a href='data:text/html,<b>4</b>'>y</a><a href="https://user:pw@rp.example.com/">z</a><a href="` + verifyLink + `">ok</a>`
-	id := f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, `<b>"subject"</b>`, "text </pre><script>alert(5)</script>", evil)
+	id := f.add("no-reply@example-a.test", []string{own(t, m, issuer, actA, "ci-job-1", "alice")}, nil, `<b>"subject"</b>`, "text </pre><script>alert(5)</script>", evil)
 	b := m.HandOff("ci-job-1", []string{actA})
 
 	for _, p := range []string{"/mail", "/mail/alice", "/mail/alice/" + id} {
@@ -389,8 +393,9 @@ func TestTheMailPageEscapesWhatMailpitSends(t *testing.T) {
 func TestTheMailPageDeletesWithTheSessionsToken(t *testing.T) {
 	m, f := startMail(t)
 	issuer := m.Issuer(mimic.ProfileEntra, "example-a")
-	id := f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, "one", "a", "")
-	id2 := f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, "two", "b", "")
+	alice := own(t, m, issuer, actA, "person-1", "alice")
+	id := f.add("no-reply@example-a.test", []string{alice}, nil, "one", "a", "")
+	id2 := f.add("no-reply@example-a.test", []string{alice}, nil, "two", "b", "")
 	b := m.HandOff("person-1", []string{actA})
 	_, body, _ := call(t, b, http.MethodGet, issuer+"/mail/alice")
 	tok := regexp.MustCompile(`name="token" value="([^"]+)"`).FindStringSubmatch(string(body))
@@ -454,7 +459,7 @@ func TestTheMailboxesAreOffWithoutMailpit(t *testing.T) {
 			t.Fatalf("%s answered %d: %s", p, status, body)
 		}
 	}
-	if c := newRP(t, m, mimic.ProfileEntra, "example-a").signIn(b, "alice"); c["email"] != "alice@example-a.test" {
+	if c := newRP(t, m, mimic.ProfileEntra, "example-a").signIn(b, "alice"); untagged(c["email"]) != "alice@example-a.test" {
 		t.Fatalf("sign-in with the mailboxes off: %v", c)
 	}
 }
@@ -488,7 +493,7 @@ func TestAMailSinkThatMisbehavesIsRefused(t *testing.T) {
 func TestALongMessageIsCut(t *testing.T) {
 	m, f := startMail(t)
 	issuer := m.Issuer(mimic.ProfileEntra, "example-a")
-	id := f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, "long\r\nBcc: x@example.com", strings.Repeat("é", 600<<10), "")
+	id := f.add("no-reply@example-a.test", []string{own(t, m, issuer, actA, "ci-job-1", "alice")}, nil, "long\r\nBcc: x@example.com", strings.Repeat("é", 600<<10), "")
 	b := m.HandOff("ci-job-1", []string{actA})
 	_, body, _ := call(t, b, http.MethodGet, issuer+"/mailboxes/alice/messages/"+id)
 	var msg apiMessage
@@ -562,10 +567,11 @@ func TestTheCatchAllServesAnAddressOfNoIdentity(t *testing.T) {
 	id := f.add("no-reply@example-a.test", []string{run + "@example-a.test"}, nil, "Verify email", text, "")
 	id2 := f.add("no-reply@example-a.test", []string{run + "@example-a.test"}, nil, "Again", "again", "")
 	// Mailpit's search finds these for "addressed:run-20261130-0042@example-a.test" too; none is that address's.
+	alice := own(t, m, issuer, actA, "ci-job-1", "alice")
 	others := []string{
 		f.add("no-reply@example-a.test", []string{"x" + run + "@example-a.test"}, nil, "longer local part", "x", ""),
 		f.add("no-reply@example-a.test", []string{run + "@example-a.test.example"}, nil, "longer domain", "x", ""),
-		f.add("no-reply@example-a.test", []string{"alice@example-a.test"}, nil, "alice's", "x", ""),
+		f.add("no-reply@example-a.test", []string{alice}, nil, "alice's", "x", ""),
 		f.add(run+"@example-a.test", []string{"bob.builder@example-a.test"}, nil, "from the address", "x", ""),
 	}
 	b := m.HandOff("ci-job-1", []string{actA})
@@ -621,7 +627,7 @@ func TestTheCatchAllServesAnAddressOfNoIdentity(t *testing.T) {
 	if l := list(t, b, issuer, "alice"); len(l.Messages) != 1 || l.Messages[0].ID != others[2] {
 		t.Fatalf("alice's mailbox is %+v", l)
 	}
-	if status, body, _ := call(t, b, http.MethodGet, issuer+"/addresses/alice@example-a.test/messages"); status != http.StatusOK ||
+	if status, body, _ := call(t, b, http.MethodGet, issuer+"/addresses/"+alice+"/messages"); status != http.StatusOK ||
 		!strings.Contains(string(body), others[2]) {
 		t.Fatalf("alice's address answered %d: %s", status, body)
 	}

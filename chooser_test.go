@@ -118,7 +118,7 @@ func TestAPersonChoosesAnIdentity(t *testing.T) {
 			t.Fatalf("callback %v", q)
 		}
 		c := r.claims(r.redeem(q.Get("code"))["id_token"].(string), "JWT")
-		if c["name"] != "Bob Example" || c["email"] != "bob.builder@example-a.test" || c["nonce"] != "n-1" {
+		if c["name"] != "Bob Example" || untagged(c["email"]) != "bob.builder@example-a.test" || c["nonce"] != "n-1" {
 			t.Fatalf("claims %v", c)
 		}
 		if act, _ := c["act"].(map[string]any); act["sub"] != "person-1" {

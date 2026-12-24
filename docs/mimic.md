@@ -122,7 +122,7 @@ tenants:
 | `tenants[].act_as` | The sluis group whose holders may use the identities; it alone admits a code | `devel:shared:keycloak:<name>:act-as` |
 | `tenants[].keychains_for_any_caller` | `true` opens the identities' keychains and mailboxes to every caller that holds a session; a code still needs `act_as` | `false` |
 | `tenants[].clients[]` | The relying parties: an id, the exact redirect URIs, and a secret, or none for a public client | none |
-| `tenants[].identities[]` | `username` (the `login_hint`), `email` (the local part), `name`, `groups` | `email` is the username |
+| `tenants[].identities[]` | `username` (the `login_hint`), `email` (the start of the local part, at most 51 characters; the caller's `+<tag>` follows it), `name`, `groups` | `email` is the username |
 
 A key or a secret is a source: `file:<path>` or `env:<NAME>`. A trailing newline is dropped. A source that mimic cannot read stops the start, and so does one that is empty: an unset or empty variable, a missing file, or a file of a newline alone. mimic never runs a client whose secret it could not read, and never runs it as a public client instead. On development the values come from the installation's secret store, such as AWS SSM Parameter Store, through environment variables or files that the runtime mounts. Make them for mimic alone: nothing is shared with any real identity provider. Keep the secret stable, because a new one gives every identity a new `sub`, and every relying party sees new accounts.
 
@@ -154,7 +154,7 @@ An ID token (type `JWT`) and an access token (type `at+jwt`) live ten minutes an
 | `iss` | The tenant's issuer |
 | `sub` | A keyed hash (HMAC-SHA256, base64url) of the stable sluis's `sub`, the tenant and the identity: the same on every run while the secret stays |
 | `aud` | The client id |
-| `email`, `name` | The identity's local part at the tenant's domain, and its name |
+| `email`, `name` | `<email>+<tag>@<domain>`, and the identity's name. The tag is 12 hexadecimal characters, a keyed hash of the same three as `sub`: each caller has its own address, the same on every run, and it does not say who the caller is. A relying party holds an address once, so two callers of one identity would otherwise collide |
 | `groups` | The identity's groups from config |
 | `act` | `{"sub": <the stable sluis's sub>}` (RFC 8693, section 4.1) |
 | `nonce`, `auth_time` | The request's nonce, and when the session started (ID token) |
@@ -170,7 +170,7 @@ A profile adds what its real counterpart sends:
 
 mimic shows the mail that its tenants' test domains receive ([0057](https://github.com/truvity/sluis/blob/main/docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md), "Virtual mailboxes"). The installation runs [Mailpit](https://github.com/axllent/mailpit) beside mimic as the SMTP sink of development. mimic reads Mailpit's HTTP API at `MIMIC_MAILPIT_URL` and is its only client: nobody reaches Mailpit's own page or API. The refusal of every other recipient at `RCPT TO` is Mailpit's, set by the deployment: `--smtp-allowed-recipients` takes a regular expression and refuses any other recipient with `550 5.1.0` (READ 2026-11-30, Mailpit v1.34.0, `internal/smtpd`). With no `MIMIC_MAILPIT_URL` the mailboxes are off: their pages and API answer `501` and say so, and sign-in works as before.
 
-Each fixed identity has one mailbox, `<email>@<mail_domain>`: the local part of its `email` claim at the tenant's mail domain, which is the tenant's `domain` unless the config names another. A realm that sends mail to a brokered identity sends it to the address of the identity's `email` claim, so with the default the mail lands in that identity's mailbox. A message is in a mailbox when its `To`, `Cc` or `Bcc` holds the mailbox's address exactly.
+Each fixed identity has one mailbox for each caller, `<email>+<tag>@<mail_domain>`: the local part of the `email` claim that this session's sign-in sends, at the tenant's mail domain, which is the tenant's `domain` unless the config names another. A realm that sends mail to a brokered identity sends it to the address of the identity's `email` claim, so with the default the mail lands in the mailbox of the caller who signed in. `GET /mailboxes/{identity}/messages` names the address in `mailbox`; read it there, do not build it. A message is in a mailbox when its `To`, `Cc` or `Bcc` holds the mailbox's address exactly. Another caller's address, and the plain `<email>@<mail_domain>`, are addresses of the catch-all.
 
 Every other address at the tenant's mail domain has a mailbox too, the catch-all, under `/addresses/{address}`. A test that registers a new user at a realm gives it an address of its own, such as `<run-id>@<mail_domain>`, because the realm refuses an e-mail address it already holds, and reads the verify-email mail of that address there. The address's domain must be the tenant's mail domain exactly, in any case: another tenant's domain, a subdomain of it and a longer name that starts with it are all refused. The local part is a conservative subset of the dot-atom of RFC 5321: letters, digits, `_`, `+` and `-`, in atoms joined by single dots, at most 64 bytes. mimic answers the address in lower case. A fixed identity's address is an address of the catch-all too.
 

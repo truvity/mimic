@@ -222,6 +222,7 @@ func TestEntraClaims(t *testing.T) {
 	m := mimictest.Start(t, nil)
 	r := newRP(t, m, "entra", "example-a")
 	c := r.signIn(m.HandOff("person-1", []string{actA}), "bob")
+	c["email"], c["preferred_username"] = untagged(c["email"]), untagged(c["preferred_username"])
 	for k, want := range map[string]any{
 		"iss": r.issuer, "aud": "rp-example-a", "email": "bob.builder@example-a.test", "preferred_username": "bob.builder@example-a.test",
 		"name": "Bob Example", "ver": "2.0", "nonce": "n-1",
@@ -255,6 +256,7 @@ func TestGoogleClaims(t *testing.T) {
 	m := mimictest.Start(t, nil)
 	r := newRP(t, m, "google", "example-b")
 	c := r.signIn(m.HandOff("person-1", []string{actB}), "alice")
+	c["email"] = untagged(c["email"])
 	for k, want := range map[string]any{
 		"iss": r.issuer, "email": "alice@example-b.test", "hd": "example-b.test", "email_verified": true, "name": "Alice Example",
 	} {
@@ -627,7 +629,7 @@ func TestUserinfo(t *testing.T) {
 	defer func() { _ = res.Body.Close() }()
 	var u map[string]any
 	_ = json.NewDecoder(res.Body).Decode(&u)
-	if res.StatusCode != http.StatusOK || u["sub"] != at["sub"] || u["email"] != "alice@example-b.test" || u["hd"] != "example-b.test" {
+	if res.StatusCode != http.StatusOK || u["sub"] != at["sub"] || untagged(u["email"]) != "alice@example-b.test" || u["email"] != at["email"] || u["hd"] != "example-b.test" {
 		t.Fatalf("userinfo %d %v", res.StatusCode, u)
 	}
 	// The ID token is not an access token.

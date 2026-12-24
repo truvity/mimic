@@ -151,7 +151,8 @@ type Client struct {
 type Identity struct {
 	// Username names the identity; a CI job picks it as login_hint.
 	Username string `yaml:"username"`
-	// Email is the local part of the address; the tenant's domain follows it. Default Username.
+	// Email is the start of the address's local part; "+<tag>", the tag of the subject that acts as the identity, and
+	// the tenant's domain follow it. Default Username; at most 51 characters.
 	Email  string   `yaml:"email"`
 	Name   string   `yaml:"name"`
 	Groups []string `yaml:"groups"`
@@ -205,6 +206,9 @@ var (
 	clientRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 	groupRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$`)
 )
+
+// maxEmail is the longest configured local part of an identity's e-mail: the address mimic sends adds "+" and the tag.
+const maxEmail = mailLocalPart - 1 - emailTagLen
 
 // testTLDs are the reserved top-level names a test domain may end in (RFC 2606 section 2, RFC 6761 section 6.2):
 // no real customer's domain can be one of them.
@@ -468,6 +472,10 @@ func (t *Tenant) check(at string) []error {
 			bad("identities[%d].email: a local part of lower-case letters, digits, '.', '_' and '-', once", j)
 		}
 		mails[id.Email] = true
+		// The address gets "+<tag>" (provider.go), and the whole local part stays within a mailbox's 64 bytes.
+		if len(id.Email) > maxEmail {
+			bad("identities[%d].email: at most %d characters (the username, when no email is given)", j, maxEmail)
+		}
 		if strings.TrimSpace(id.Name) == "" || len(id.Name) > 128 {
 			bad("identities[%d].name: 1 to 128 characters", j)
 		}
