@@ -67,6 +67,11 @@ func run(args []string) int {
 		return 1
 	}
 	if cmd == "check" {
+		// serve runs beside a tenant that is not ready; check is where the operator learns of it, so it fails.
+		if err := srv.NotReady(); err != nil {
+			fmt.Fprintln(os.Stderr, "mimic:", err)
+			return 1
+		}
 		fmt.Println("mimic: the config is good")
 		return 0
 	}
