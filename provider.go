@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -110,11 +111,28 @@ func (t *tenant) client(id string) *Client {
 	return nil
 }
 
+// runRE is the run id of a per-run identity, "<username>+<run id>". A configured username never holds a '+'.
+var runRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// identity is the tenant's identity of this username: a configured one, or "<configured username>+<run id>", a user of
+// its own for one run of a test, with the configured identity's name and groups. It needs no config and mimic keeps
+// nothing for it: its `sub` and its e-mail differ because its username does.
 func (t *tenant) identity(username string) *Identity {
+	base, run, perRun := strings.Cut(username, "+")
+	if perRun && !runRE.MatchString(run) {
+		return nil
+	}
 	for i := range t.cfg.Identities {
-		if t.cfg.Identities[i].Username == username {
-			return &t.cfg.Identities[i]
+		id := &t.cfg.Identities[i]
+		if id.Username != base {
+			continue
 		}
+		if !perRun {
+			return id
+		}
+		v := *id
+		v.Username = username
+		return &v
 	}
 	return nil
 }
