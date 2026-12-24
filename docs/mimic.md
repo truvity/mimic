@@ -53,11 +53,11 @@ curl -sc cookies -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 
 A tenant names one group, `act_as`, whose holders may use its identities. mimic reads it from the `groups` claim of the stable sluis's token, the claim sluis puts grant names in. When the config names no group, it is `devel:shared:keycloak:<tenant>:act-as`. Grant names are narrowed to the audience, so mimic's client at the stable sluis lists the act-as things in its `groups` override. Without that, the group never reaches mimic.
 
-A tenant may also set `keychains_for_any_caller: true`. It opens the identities' passkey keychains and mailboxes to every caller that holds a session, whatever its groups: a CI job that registers and signs in with a keychain at a page of the allow-list, and reads the mail, picks the tenant and the identity itself. It opens nothing else:
-- **The door is unchanged.** A session still starts only from a valid token of the stable sluis, for mimic's audience (a person's sign-in, or a CI job's hand-off at `POST /session`), with the issuer, signature, algorithm and expiry checked as before.
-- **The sign-in is unchanged.** A code for an identity still needs the tenant's `act_as`. A tenant is often the upstream of a staff realm, and an identity there may carry the groups of an admin; a caller that only tests passkeys never signs in there.
+**Rights are per tenant, and fail closed.** A session reaches a tenant's identities, keychains and mailboxes only through a group that the tenant names. A session that holds none of them gets nothing of that tenant, whoever started it. To keep the teams of one installation apart, give each tenant its own `act_as` and grant it to that team's people and CI jobs only.
 
-It is off by default. `mimic: code issued` records the group that admitted the code as `act_as`.
+A tenant may also list `keychain_groups`: further groups whose holders may use the identities' passkey keychains and mailboxes, and nothing else. It names one exception, such as a CI job of another team that registers and signs in with a keychain of this tenant at a page of the allow-list and reads the mail. A code for an identity still needs `act_as`: a tenant is often the upstream of a staff realm, and an identity there may carry the groups of an admin. Each group must reach the token, so mimic's clients at the stable sluis must carry it (a group their `requires` names is carried). The list is empty by default.
+
+`mimic: code issued` records the group that admitted the code as `act_as`.
 
 The identity is the `login_hint` of the authorization request, or, with none, the one the session named for that tenant at the hand-off. A tenant with one identity needs neither. In a tenant of two or more identities, a request with neither gets the chooser ([0056](https://github.com/truvity/sluis/blob/main/docs/decisions/0056-mimic-shows-a-chooser-of-fixed-identities-when-none-is-named.md)): a plain page that lists the tenant's identities, each by name and username. A choice resumes the same authorization request with that identity as its `login_hint`, and every check below runs on it again. CI names the identity and never sees the chooser.
 
@@ -67,7 +67,7 @@ Any other request is refused back to the relying party:
 
 | Request | Error |
 |---|---|
-| The session's groups do not hold the tenant's `act_as` (`keychains_for_any_caller` does not change this) | `access_denied` |
+| The session's groups do not hold the tenant's `act_as` (`keychain_groups` does not change this) | `access_denied` |
 | The `login_hint` names no identity of the tenant, or the choice names none | `access_denied` |
 | `prompt=none` and no `login_hint` in a tenant of two or more identities | `account_selection_required` |
 | `prompt=none` with no session | `login_required` |
@@ -137,9 +137,9 @@ tenants:
 | `sluis.require_amr` | When set, a person's ID token must carry one of these `amr` values | empty |
 | `tenants[].name`, `profile` | The tenant's path and its profile, `entra` or `google` | none |
 | `tenants[].domain` | The test domain of the identities' e-mail, under `.test` or `.example` | none |
-| `tenants[].mail_domain` | The test domain of the identities' mailboxes, under `.test` or `.example`; two tenants share one only when they share `act_as` and `keychains_for_any_caller` | `domain` |
+| `tenants[].mail_domain` | The test domain of the identities' mailboxes, under `.test` or `.example`; two tenants share one only when they share `act_as` and `keychain_groups` | `domain` |
 | `tenants[].act_as` | The sluis group whose holders may use the identities; it alone admits a code | `devel:shared:keycloak:<name>:act-as` |
-| `tenants[].keychains_for_any_caller` | `true` opens the identities' keychains and mailboxes to every caller that holds a session; a code still needs `act_as` | `false` |
+| `tenants[].keychain_groups` | Further groups whose holders may use the identities' keychains and mailboxes; a code still needs `act_as` | none |
 | `tenants[].clients[]` | The relying parties: an id, the exact redirect URIs, and a secret, or none for a public client | none |
 | `tenants[].identities[]` | `username` (the `login_hint`), `email` (the start of the local part, at most 51 characters; the caller's `+<tag>` follows it), `name`, `groups` | `email` is the username |
 
