@@ -11,14 +11,14 @@ mimic refuses to start unless its config says `environment: devel`. It is a test
 
 ## Design
 
-mimic started in sluis as `tools/mimic` and moved here with its history. Its design records stay in sluis:
+mimic started in sluis as `tools/mimic` and moved here with its history. Its design records are in [docs/decisions](docs/decisions/README.md):
 
-- [ADR 0054](https://github.com/truvity/sluis/blob/main/docs/decisions/0054-mimic-is-a-test-identity-provider-of-fixed-identities-on-development-only.md): mimic is a test identity provider of fixed identities on development only.
-- [ADR 0056](https://github.com/truvity/sluis/blob/main/docs/decisions/0056-mimic-shows-a-chooser-of-fixed-identities-when-none-is-named.md): the chooser of fixed identities when none is named.
-- [ADR 0057](https://github.com/truvity/sluis/blob/main/docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md): virtual passkeys and mailboxes for test identities.
-- [sluis's integration page](https://github.com/truvity/sluis/blob/main/docs/integrations/mimic.md), of which [docs/mimic.md](docs/mimic.md) is the copy kept with the code.
+- [ADR 0054](docs/decisions/0054-mimic-is-a-test-identity-provider-of-fixed-identities-on-development-only.md): mimic is a test identity provider of fixed identities on development only.
+- [ADR 0056](docs/decisions/0056-mimic-shows-a-chooser-of-fixed-identities-when-none-is-named.md): the chooser of fixed identities when none is named.
+- [ADR 0057](docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md): virtual passkeys and mailboxes for test identities.
+- [ADR 0058](docs/decisions/0058-a-test-identity-is-a-user-of-its-own-for-each-caller-and-run-and-a-tenant-names-its-callers.md): a user of its own for each caller and each run, and rights per tenant.
 
-An "ADR" number in this repository's code and comments is one of sluis's.
+"ADR 0054" or "sluis ADR 0054" in this repository's code and comments is one of these records.
 
 ## Use
 

@@ -8,7 +8,7 @@ The working rules of this repository, for AI agents. People follow the same rule
 - The repository merges by rebase only. Do not merge `master` into a branch; rebase it when it must catch up.
 - This repository is public. Write no hostname of a real installation (`.svc.cluster.local` and `.test` or `.example` names in examples are fine), account id, email, person's name, ticket key or private repository name. Use example names.
 - Never print a secret or a token, not in output, logs, commits or pull request text.
-- mimic's design records are in sluis (ADR 0054, 0056, 0057). A change of design gets a decision record before or with the code.
+- mimic's design records are in [docs/decisions](docs/decisions/README.md). A change of design gets a decision record before or with the code.
 - A pull request that changes code, flags, config keys or the build adds its entry under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), and says there what is breaking. A pull request of documents only does not.
 - Wait for the `check` job, fix what it reports, and answer review comments.
 

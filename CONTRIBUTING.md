@@ -6,7 +6,7 @@ Thank you for helping. People and AI agents follow the same rules. [AGENTS.md](A
 
 - Look for an existing issue or pull request first.
 - For a bug, open an issue with the steps to reproduce it.
-- For a feature or a change of design, open an issue that describes the problem before the solution. mimic's design records are in sluis ([ADR 0054](https://github.com/truvity/sluis/blob/main/docs/decisions/0054-mimic-is-a-test-identity-provider-of-fixed-identities-on-development-only.md), [0056](https://github.com/truvity/sluis/blob/main/docs/decisions/0056-mimic-shows-a-chooser-of-fixed-identities-when-none-is-named.md), [0057](https://github.com/truvity/sluis/blob/main/docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md)); a change of design gets a decision record before the code that carries it out.
+- For a feature or a change of design, open an issue that describes the problem before the solution. mimic's design records are in [docs/decisions](docs/decisions/README.md); a change of design gets a decision record before or with the code that carries it out.
 
 ## Writing documentation
 
