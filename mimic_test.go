@@ -355,32 +355,49 @@ func TestTheActAsGroupDecidesWhoMayUseATenant(t *testing.T) {
 	})
 }
 
-// keychains_for_any_caller opens a tenant's keychains and mailboxes to every caller of the door, and nothing else: a
-// code for one of its identities still needs the tenant's act-as group, so a CI job that only tests passkeys never
-// signs in at a staff realm that mimic is the upstream of.
-func TestKeychainsForAnyCallerOpensKeychainsAndMailOnly(t *testing.T) {
+// ciGroup is the group of a CI job that a tenant names in keychain_groups.
+const ciGroup = "devel:ci-example-signin-tests:job"
+
+// keychain_groups opens a tenant's keychains and mailboxes to the holders of a named group, and nothing else: a code
+// for one of its identities still needs the tenant's act-as group, so a CI job that only tests passkeys never signs in
+// at a staff realm that mimic is the upstream of.
+func TestKeychainGroupsOpenKeychainsAndMailOnly(t *testing.T) {
 	var logs bytes.Buffer
 	f := newFakeMailpit(t)
 	m := mimictest.StartWith(t, func(c *mimic.Config) {
 		withPasskeys(c)
 		c.Mail.MailpitURL = f.srv.URL
-		c.Tenants[0].KeychainsForAnyCaller = true
+		c.Tenants[0].KeychainGroups = []string{ciGroup}
 	}, mimic.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
-	ci := m.HandOff("ci-job", []string{})
+	ci := m.HandOff("ci-job", []string{ciGroup})
 	const tenantA = "/entra/example-a"
 
-	t.Run("the keychain: plugged in and used, with no group", func(t *testing.T) {
+	t.Run("an unknown caller, or another tenant's: nothing", func(t *testing.T) {
+		for name, groups := range map[string][]string{"no groups": {}, "another tenant's group": {actB}, "another job": {"devel:ci-example-other:job"}} {
+			b := m.HandOff("ci-job", groups)
+			if st, out := send(t, b, http.MethodPost, m.URL+tenantA+"/passkeys/alice/plug", map[string]any{}); st != http.StatusForbidden {
+				t.Fatalf("%s: plug: %d %v", name, st, out)
+			}
+			if st, out := send(t, b, http.MethodGet, m.URL+tenantA+"/passkeys/alice", nil); st != http.StatusForbidden {
+				t.Fatalf("%s: list: %d %v", name, st, out)
+			}
+			if st, body, _ := call(t, b, http.MethodGet, m.URL+tenantA+"/mailboxes/alice/messages"); st != http.StatusForbidden {
+				t.Fatalf("%s: mailbox: %d %s", name, st, body)
+			}
+		}
+	})
+	t.Run("the keychain: plugged in and used by the named group", func(t *testing.T) {
 		plugIn(t, m, ci, tenantA, "alice")
 		if st, out := ceremony(t, m, ci, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-1")); st != http.StatusOK {
 			t.Fatalf("create: %d %v", st, out)
 		}
 	})
-	t.Run("the mailbox: read, with no group", func(t *testing.T) {
+	t.Run("the mailbox: read by the named group", func(t *testing.T) {
 		if st, body, _ := call(t, ci, http.MethodGet, m.URL+tenantA+"/mailboxes/alice/messages"); st != http.StatusOK {
 			t.Fatalf("mailbox: %d %s", st, body)
 		}
 	})
-	t.Run("a tenant without it: refused as before", func(t *testing.T) {
+	t.Run("a tenant that does not name the group: refused", func(t *testing.T) {
 		if st, out := send(t, ci, http.MethodPost, m.URL+tenantB+"/passkeys/alice/plug", map[string]any{}); st != http.StatusForbidden {
 			t.Fatalf("plug: %d %v", st, out)
 		}
@@ -390,7 +407,7 @@ func TestKeychainsForAnyCallerOpensKeychainsAndMailOnly(t *testing.T) {
 	})
 	t.Run("the sign-in: no code without the group", func(t *testing.T) {
 		a := newRP(t, m, "entra", "example-a")
-		for name, groups := range map[string][]string{"no groups": {}, "another tenant's group": {actB}} {
+		for name, groups := range map[string][]string{"no groups": {}, "another tenant's group": {actB}, "the named group": {ciGroup}} {
 			q := a.authorize(m.HandOff("ci-job", groups), func(q url.Values) { q.Set("login_hint", "alice") })
 			if q.Get("error") != "access_denied" || q.Get("code") != "" {
 				t.Fatalf("%s: not refused with access_denied: %v", name, q)
@@ -405,13 +422,13 @@ func TestKeychainsForAnyCallerOpensKeychainsAndMailOnly(t *testing.T) {
 	})
 }
 
-// The flag opens nothing at the door: a token that fails the door gets no session, and a request with no session gets
-// no code.
-func TestTheDoorStaysClosedWithKeychainsForAnyCaller(t *testing.T) {
+// keychain_groups opens nothing at the door: a token that fails the door gets no session, and a request with no session
+// gets no code.
+func TestTheDoorStaysClosedWithKeychainGroups(t *testing.T) {
 	m := mimictest.Start(t, func(c *mimic.Config) {
 		withPasskeys(c)
 		for i := range c.Tenants {
-			c.Tenants[i].KeychainsForAnyCaller = true
+			c.Tenants[i].KeychainGroups = []string{ciGroup}
 		}
 	})
 	other, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -475,9 +492,9 @@ func TestTheDoorStaysClosedWithKeychainsForAnyCaller(t *testing.T) {
 	})
 }
 
-// The flag sits beside the group: the group keeps its default, and a mail domain is shared only by tenants that
+// keychain_groups sits beside act_as: the group keeps its default, and a mail domain is shared only by tenants that
 // admit the same callers to the mail.
-func TestKeychainsForAnyCallerKeepsTheGroup(t *testing.T) {
+func TestKeychainGroupsKeepTheActAsGroup(t *testing.T) {
 	const doc = `
 environment: devel
 public_url: https://mimic.devel.example.com
@@ -494,16 +511,17 @@ tenants:
 	for name, tc := range map[string]struct {
 		extra   string
 		wantErr string
-		any     bool
+		named   []string
 		actAs   string
 	}{
 		"neither: the default group":     {extra: "", actAs: actA},
 		"a group":                        {extra: "act_as: devel:testers:mimic:act-as", actAs: "devel:testers:mimic:act-as"},
-		"the flag keeps the default":     {extra: "keychains_for_any_caller: true", any: true, actAs: actA},
-		"the flag with a group":          {extra: "act_as: devel:testers:mimic:act-as\n    keychains_for_any_caller: true", any: true, actAs: "devel:testers:mimic:act-as"},
-		"the flag with a bad group":      {extra: "act_as: \"no group\"\n    keychains_for_any_caller: true", wantErr: "act_as: a group name"},
-		"the flag is not a boolean":      {extra: "keychains_for_any_caller: yes please", wantErr: "unmarshal"},
-		"the old name is an unknown key": {extra: "act_as_any: true", wantErr: "act_as_any"},
+		"a named group keeps the act-as": {extra: "keychain_groups: [" + ciGroup + "]", named: []string{ciGroup}, actAs: actA},
+		"a bad named group":              {extra: "keychain_groups: [\"no group\"]", wantErr: "keychain_groups[0]"},
+		"an empty named group":           {extra: "keychain_groups: [\"\"]", wantErr: "keychain_groups[0]"},
+		"a group named twice":            {extra: "keychain_groups: [" + ciGroup + ", " + ciGroup + "]", wantErr: "keychain_groups[1]"},
+		"a group, not a list":            {extra: "keychain_groups: " + ciGroup, wantErr: "unmarshal"},
+		"the removed key is refused":     {extra: "keychains_for_any_caller: true", wantErr: "keychains_for_any_caller"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := mimic.ParseConfig([]byte(strings.Replace(doc, "%s", tc.extra, 1)))
@@ -516,20 +534,20 @@ tenants:
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := c.Tenants[0]; got.KeychainsForAnyCaller != tc.any || got.ActAs != tc.actAs {
-				t.Fatalf("act_as %q, keychains_for_any_caller %v", got.ActAs, got.KeychainsForAnyCaller)
+			if got := c.Tenants[0]; !slices.Equal(got.KeychainGroups, tc.named) || got.ActAs != tc.actAs {
+				t.Fatalf("act_as %q, keychain_groups %v", got.ActAs, got.KeychainGroups)
 			}
 		})
 	}
 	t.Run("a mail domain is shared only by tenants that admit the same callers", func(t *testing.T) {
 		c := mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
 		c.Tenants[1].MailDomain, c.Tenants[1].ActAs = "example-a.test", actA
-		c.Tenants[1].KeychainsForAnyCaller = true
+		c.Tenants[1].KeychainGroups = []string{ciGroup}
 		if err := c.Check(); err == nil {
-			t.Fatalf("a mail domain was shared by a tenant with the flag and one without")
+			t.Fatalf("a mail domain was shared by a tenant with a keychain group and one without")
 		}
 		c = mimictest.Config(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
-		c.Tenants[0].KeychainsForAnyCaller, c.Tenants[1].KeychainsForAnyCaller = true, true
+		c.Tenants[0].KeychainGroups, c.Tenants[1].KeychainGroups = []string{ciGroup, actB}, []string{actB, ciGroup}
 		c.Tenants[1].MailDomain, c.Tenants[1].ActAs = "example-a.test", actA
 		if err := c.Check(); err != nil {
 			t.Fatal(err)

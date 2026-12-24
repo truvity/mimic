@@ -129,14 +129,13 @@ type Tenant struct {
 	// admits a session to the tenant's sign-in: a code for an identity, which signs it in at the tenant's relying
 	// parties (a staff realm, for example).
 	ActAs string `yaml:"act_as"`
-	// KeychainsForAnyCaller opens the identities' passkey keychains and mailboxes to every caller that holds a
-	// session, whatever its groups: a CI job that registers and signs in with a keychain at a page of the allow-list
-	// and reads the mail. The door is unchanged: a session still needs a valid token of the stable sluis for mimic's
-	// audience. The tenant's sign-in is unchanged too: a code still needs ActAs, so such a caller never signs in at
-	// the tenant's relying parties as one of its identities. Off by default.
-	KeychainsForAnyCaller bool       `yaml:"keychains_for_any_caller"`
-	Clients               []Client   `yaml:"clients"`
-	Identities            []Identity `yaml:"identities"`
+	// KeychainGroups are further sluis groups, beside ActAs, whose holders may use the identities' passkey keychains
+	// and mailboxes, and nothing else: a code still needs ActAs, so such a caller never signs in at the tenant's
+	// relying parties. It names one exception, such as the CI job of another team that tests passkeys on this tenant.
+	// Empty by default: only ActAs.
+	KeychainGroups []string   `yaml:"keychain_groups"`
+	Clients        []Client   `yaml:"clients"`
+	Identities     []Identity `yaml:"identities"`
 }
 
 // Client is a relying party of a tenant, such as a realm of the group's identity provider.
@@ -161,17 +160,25 @@ type Identity struct {
 func (t *Tenant) path() string { return "/" + t.Profile + "/" + t.Name }
 
 // maySignIn reports whether a session with these groups may get a code for the tenant's identities: only one that
-// holds the tenant's act-as group, whatever keychains_for_any_caller says. Callers have checked the session itself
-// (the door) before they ask.
+// holds the tenant's act-as group, whatever keychain_groups lists. Callers have checked the session itself (the door)
+// before they ask.
 func (t *Tenant) maySignIn(groups []string) bool {
 	return slices.Contains(groups, t.ActAs)
 }
 
 // mayUseKeychains reports whether a session with these groups may use the identities' passkey keychains and
-// mailboxes: any session does when the tenant sets keychains_for_any_caller, and otherwise only one that may sign in
-// as them.
+// mailboxes: one that may sign in as them, or one that holds a group of the tenant's keychain_groups. Every other
+// session is refused.
 func (t *Tenant) mayUseKeychains(groups []string) bool {
-	return t.KeychainsForAnyCaller || t.maySignIn(groups)
+	return t.maySignIn(groups) || slices.ContainsFunc(t.KeychainGroups, func(g string) bool { return slices.Contains(groups, g) })
+}
+
+// sameKeychainGroups says whether two tenants list the same keychain_groups, in any order.
+func sameKeychainGroups(a, b *Tenant) bool {
+	x, y := slices.Clone(a.KeychainGroups), slices.Clone(b.KeychainGroups)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }
 
 // LoadConfig reads and checks a config file. Unknown keys are refused.
@@ -254,8 +261,8 @@ func (c *Config) Check() error {
 		}
 		seen[t.path()] = true
 		for j := range c.Tenants[:i] {
-			if o := &c.Tenants[j]; o.MailDomain == t.MailDomain && (o.ActAs != t.ActAs || o.KeychainsForAnyCaller != t.KeychainsForAnyCaller) {
-				bad("%s.mail_domain: %s is the mail domain of tenants[%d] too, which has another act_as or keychains_for_any_caller", at, t.MailDomain, j)
+			if o := &c.Tenants[j]; o.MailDomain == t.MailDomain && (o.ActAs != t.ActAs || !sameKeychainGroups(o, t)) {
+				bad("%s.mail_domain: %s is the mail domain of tenants[%d] too, which has another act_as or keychain_groups", at, t.MailDomain, j)
 			}
 		}
 	}
@@ -427,6 +434,13 @@ func (t *Tenant) check(at string) []error {
 	}
 	if !groupRE.MatchString(t.ActAs) {
 		bad("act_as: a group name")
+	}
+	named := map[string]bool{}
+	for j, g := range t.KeychainGroups {
+		if !groupRE.MatchString(g) || named[g] {
+			bad("keychain_groups[%d]: a group name, once", j)
+		}
+		named[g] = true
 	}
 	if len(t.Clients) == 0 {
 		bad("clients: at least one")

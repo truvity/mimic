@@ -35,11 +35,17 @@ follow [Semantic Versioning](https://semver.org/).
   links to it. The options page now asks for mimic's own origin when the person saves its address, which the worker
   needs to read the allow-list. The extension's version is 0.2.0.
 
-- **`tenants[].keychains_for_any_caller`** opens a tenant's passkey keychains and mailboxes to every caller that passed
-  the door (a valid token of the stable sluis for mimic's audience), with no per-tenant group checked. A code for an
-  identity still needs the tenant's `act_as`, so such a caller never signs in at the tenant's relying parties (a staff
-  realm). Not breaking: it is off by default. The `mimic: code issued` log line gains `act_as`, the group that admitted
-  the code.
+- **`tenants[].keychain_groups`** names further groups whose holders may use a tenant's passkey keychains and mailboxes,
+  and nothing else: a code for an identity still needs the tenant's `act_as`. The `mimic: code issued` log line gains
+  `act_as`, the group that admitted the code.
+
+### Removed
+
+- **Breaking for the deployment: `tenants[].keychains_for_any_caller` is gone.** It opened a tenant's keychains and
+  mailboxes to every caller that passed the door. Now a session reaches a tenant only through the tenant's `act_as`, or a
+  group of its `keychain_groups` for keychains and mailboxes. mimic refuses a config that still has the old key. To
+  migrate, remove it in the same change that moves the image pin, and either grant each caller the tenant's `act_as` or
+  list the caller's group in `keychain_groups`. People who used such a tenant without its group lose it too.
 
 ### Moved from sluis
 
