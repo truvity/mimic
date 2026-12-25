@@ -1,6 +1,6 @@
 # The mimic extension: connector 1 of ADR 0057
 
-A Chrome extension (Manifest V3) that carries the WebAuthn calls of an allowed page to mimic and mimic's answers back. It holds no keys. mimic makes every credential, signs every answer, and audits each one with the real subject of the session ([sluis ADR 0057](https://github.com/truvity/sluis/blob/main/docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md), "Connectors").
+A Chrome extension (Manifest V3) that carries the WebAuthn calls of an allowed page to mimic and mimic's answers back. It holds no keys. mimic makes every credential, signs every answer, and audits each one with the real subject of the session ([ADR 0057](../docs/decisions/0057-mimic-holds-virtual-passkeys-and-mailboxes-for-test-identities.md), "Connectors").
 
 ## How it works
 
