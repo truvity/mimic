@@ -231,24 +231,26 @@ mimic holds virtual passkey keychains for its test identities ([0057](https://sl
 - An entry with `whole_host: true` is allowed for every page. It is allowed only for `localhost` or a `-test` host.
 - An entry with `paths` is allowed only for pages under one of them. This is a primary host of development whose listed realms are the only ones there that keep passkeys, under the amendment of 0057.
 - An entry with neither is refused by `mimic check`: no `paths` never means the whole host. Nor may an entry have both.
+- `tenants` binds the host to the tenants whose keychains may register and sign there, each as `<profile>/<name>`, such as `google/example-b`. An entry with `paths` must name at least one: a primary host belongs to one perimeter, and a keychain of another tenant must not make or use passkeys there. On a `whole_host` entry it is optional, and none means every tenant. `mimic check` refuses a primary entry without it, a tenant the config does not hold, and a tenant listed twice.
 
 mimic refuses, and logs, each of these:
 - an origin whose host is not listed;
 - a page outside the listed paths;
 - a relying party id that is not the page's own host;
+- a keychain of a tenant that the host's `tenants` does not name, `403 NotAllowedError`;
 - an origin that is not `https`, other than `http` on `localhost`;
 - an origin with a port, other than on `localhost`;
 - a page path with an encoded dot (`%2e`), slash (`%2f`) or backslash (`%5c`), a `;`, or a `.` or `..` segment, such as `/realms/hub/%2e%2e/staff/login` or `/realms/hub/..;/staff/`.
 
-The path guard is a filter, not a boundary. The page URL is what the connector reports, and a caller who holds a session may send any claim to `POST /passkeys/create`; a script on a listed page can also open another page of the same origin and call WebAuthn there. The guard keeps out the honest mistake and the obvious bypass. What bounds the damage is the short allow-list (the suffix list and the paths of each host) and the act-as group of the tenant.
+The path guard is a filter, not a boundary. The page URL is what the connector reports, and a caller who holds a session may send any claim to `POST /passkeys/create`; a script on a listed page can also open another page of the same origin and call WebAuthn there. The guard keeps out the honest mistake and the obvious bypass. What bounds the damage is the short allow-list (the suffix list and the paths of each host), the tenants each host is bound to, and the act-as group of the tenant. mimic checks the binding itself on every registration and sign-in, against the keychain plugged into the session, so a caller who sends any claim still makes or uses no passkey of another tenant on a bound host.
 
 **The connector** is the browser extension in [`extension/`](../extension/README.md). It reads the allow-list, takes over `navigator.credentials.create` and `.get` on the listed pages, and sends each call here under the person's or the CI job's mimic session. It holds no keys.
 
-**Who may use a keychain.** A session plugs in one keychain at a time: an identity of a tenant whose `act_as` its groups hold. From then on, every registration and sign-in that the connector carries for that session uses that keychain. Every keychain of a tenant is shared by everyone who may act in the tenant, as its identities are.
+**Who may use a keychain.** A session plugs in one keychain at a time: an identity of a tenant whose `act_as` its groups hold. From then on, every registration and sign-in that the connector carries for that session uses that keychain, on the hosts bound to its tenant only. Every keychain of a tenant is shared by everyone who may act in the tenant, as its identities are.
 
 | Path | What it does |
 |---|---|
-| `GET /passkeys/hosts` | The allow-list, `{"hosts": [{"host", "paths", "whole_host"}]}`; no session needed |
+| `GET /passkeys/hosts` | The allow-list, `{"hosts": [{"host", "paths", "whole_host", "tenants"}]}`; no session needed |
 | `POST /<profile>/<tenant>/passkeys/{identity}/plug` | Plugs the identity's keychain into the session: `{"tenant", "identity", "flags", "fail"}` |
 | `GET /passkeys/plug`, `DELETE /passkeys/plug` | The plugged keychain (`404` when none); unplug, `204` |
 | `PUT /passkeys/settings` | `{"flags": {"up", "uv", "be", "bs"}, "fail"}`: the flags of the next answers (default UP and UV), and a failure of the next answer only: `cancel`, `timeout`, `counter_back` or `wrong_rp` |

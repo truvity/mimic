@@ -127,37 +127,38 @@ func pathRefused(escaped string) string {
 	return ""
 }
 
-// allowed checks a request's origin and page against the allow-list and answers the origin's host, which is the only
-// relying party id mimic signs for on that page. The path guard (pathRefused) applies to every page, and a port is
-// allowed on localhost only.
-func (pk *passkeys) allowed(origin, page string) (string, error) {
+// allowed checks a request's origin and page against the allow-list and answers the entry of the origin's host. Its
+// host is the only relying party id mimic signs for on that page, and its tenants are the only ones whose keychains
+// may sign there (PasskeyHost.admits). The path guard (pathRefused) applies to every page, and a port is allowed on
+// localhost only.
+func (pk *passkeys) allowed(origin, page string) (*PasskeyHost, error) {
 	o, err := url.Parse(origin)
 	if err != nil || o.Host == "" || o.Path != "" || o.RawQuery != "" || o.Fragment != "" || o.User != nil {
-		return "", errors.New("origin: a scheme and a host only")
+		return nil, errors.New("origin: a scheme and a host only")
 	}
 	host := o.Hostname()
 	if o.Scheme != "https" && (o.Scheme != "http" || host != "localhost") {
-		return "", errors.New("origin: https, or http on localhost")
+		return nil, errors.New("origin: https, or http on localhost")
 	}
 	if o.Port() != "" && host != "localhost" {
-		return "", errors.New("origin: a port is allowed on localhost only")
+		return nil, errors.New("origin: a port is allowed on localhost only")
 	}
 	e := pk.entry(host)
 	if e == nil {
-		return "", fmt.Errorf("%s is not on mimic's allow-list", host)
+		return nil, fmt.Errorf("%s is not on mimic's allow-list", host)
 	}
 	p, err := url.Parse(page)
 	if err != nil || p.Scheme+"://"+p.Host != origin || p.User != nil {
-		return "", errors.New("page: a URL of the origin")
+		return nil, errors.New("page: a URL of the origin")
 	}
 	path := p.EscapedPath()
 	if why := pathRefused(path); why != "" {
-		return "", fmt.Errorf("page: %s", why)
+		return nil, fmt.Errorf("page: %s", why)
 	}
 	if !e.WholeHost && !slices.ContainsFunc(e.Paths, func(x string) bool { return strings.HasPrefix(path, x) }) {
-		return "", fmt.Errorf("the page is not under a path that the allow-list holds for %s", host)
+		return nil, fmt.Errorf("the page is not under a path that the allow-list holds for %s", host)
 	}
-	return host, nil
+	return e, nil
 }
 
 func (pk *passkeys) plugOf(ses *session, now time.Time) *plug {
@@ -706,6 +707,7 @@ func (s *Server) handlePKHosts(w http.ResponseWriter, _ *http.Request) {
 		Host      string   `json:"host"`
 		Paths     []string `json:"paths,omitempty"`
 		WholeHost bool     `json:"whole_host,omitempty"`
+		Tenants   []string `json:"tenants,omitempty"`
 	}
 	out := make([]host, 0, len(s.pk.cfg.Hosts))
 	for _, h := range s.pk.cfg.Hosts {
@@ -725,13 +727,14 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 		refused(http.StatusBadRequest, "TypeError", "a body of origin, url and publicKey").write(w)
 		return
 	}
-	host, err := s.pk.allowed(req.Origin, req.URL)
+	entry, err := s.pk.allowed(req.Origin, req.URL)
 	if err != nil {
 		s.log.Info("mimic: refused, a passkey request off the allow-list", "origin", cut(req.Origin, 255), "page", pageForLog(req.URL),
 			"reason", err.Error(), "sluis_sub", ses.Sub, "via", ses.Via)
 		refused(http.StatusForbidden, "SecurityError", "%v", err).write(w)
 		return
 	}
+	host := entry.Host
 	p := s.pk.plugOf(ses, s.now())
 	if p == nil {
 		s.log.Info("mimic: refused, a passkey request with no keychain plugged in", "origin", req.Origin, "sluis_sub", ses.Sub, "via", ses.Via)
@@ -741,6 +744,14 @@ func (s *Server) handlePKCeremony(w http.ResponseWriter, r *http.Request, create
 	if !p.tenant.cfg.mayUseKeychains(ses.Groups) {
 		s.log.Info("mimic: refused, the subject may not act in this tenant", "tenant", p.tenant.cfg.path(), "sluis_sub", ses.Sub)
 		refused(http.StatusForbidden, "NotAllowedError", "the subject may not act as an identity of this tenant").write(w)
+		return
+	}
+	// The host's tenants: a keychain of a tenant the host is not bound to makes and uses no passkey there, whatever the
+	// session may otherwise do. This is the control; the connector's own checks are a filter.
+	if !entry.admits(p.tenant.cfg.path()) {
+		s.log.Info("mimic: refused, the keychain's tenant is not bound to this host", "tenant", p.tenant.cfg.path(), "identity", p.identity,
+			"rp_id", host, "page", pageForLog(req.URL), "sluis_sub", ses.Sub, "via", ses.Via)
+		refused(http.StatusForbidden, "NotAllowedError", "the plugged keychain's tenant %s is not bound to %s", p.tenant.cfg.path(), host).write(w)
 		return
 	}
 	ceremony := "get"

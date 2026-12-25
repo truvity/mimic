@@ -66,6 +66,7 @@ mimic writes JSON lines to standard error. These are its audit records; `sluis_s
 | `mimic: passkey settings set` | The flags or a failure of the next answers | `tenant`, `identity`, `flags`, `failure`, `sluis_sub`, `via` |
 | `mimic: keychain listed`, `mimic: passkey deleted` | A list of a keychain, or a delete of one of its credentials | `tenant`, `identity`, `credentials` or `credential`, `sluis_sub`, `via` |
 | `mimic: refused, a passkey request off the allow-list` | An origin or page that the allow-list does not hold, or a malformed one | `origin` (cut to 255 bytes), `page` (cut to 512 bytes), `reason`, `sluis_sub`, `via` |
+| `mimic: refused, the keychain's tenant is not bound to this host` | A registration or a sign-in with a plugged keychain of a tenant that the host's `passkeys.hosts[].tenants` does not name | `tenant`, `identity`, `rp_id`, `page` (cut to 512 bytes), `sluis_sub`, `via` |
 | `mimic: refused, a passkey request with no keychain plugged in` | A call of the connector in a session with no keychain | `origin`, `sluis_sub`, `via` |
 | `mimic: refused, a passkey create`, `mimic: refused, a passkey get` | A call mimic refused after the allow-list: a relying party id that is not the page's host, an excluded credential, no ES256, no passkey for the relying party | `tenant`, `identity`, `rp_id`, `error`, `reason`, `sluis_sub`, `via` |
 | `mimic: refused, a passkey form without this session's token` | A post of the passkey page whose token is not the session's | `sluis_sub` |

@@ -42,6 +42,8 @@ tenants:
 # host of truvity.xyz or truvity.com, or a host of devel.truvity.xyz. An entry names its pages with `paths` (only pages
 # under them; a primary host of development whose listed realms keep passkeys) or with `whole_host: true` (every page;
 # only localhost or a `-test` host). An entry with neither is refused.
+# `tenants` binds a host to the tenants whose keychains may register and sign there, each as <profile>/<name>. An entry
+# with `paths` must name at least one; on a `whole_host` entry it is optional, and none means every tenant.
 passkeys:
   hosts:
     - host: localhost
@@ -50,6 +52,7 @@ passkeys:
       whole_host: true
     - host: idp.devel.truvity.xyz
       paths: [/realms/hub-example/]
+      tenants: [google/example-b]
   # The file the keychains are kept in, so that a restart keeps them: an absolute path on a volume that only mimic
   # writes. The private keys in it are sealed under keys.secret. Absent: the keychains are in memory only.
   # store: /var/lib/mimic/keychains.json

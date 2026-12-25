@@ -25,10 +25,11 @@ mimic's own config check (`checkPasskeyHost` in `config.go`) applies the same li
 
 The path guard of `policy.js` (`pathRefused`, `pageAllowed`) refuses a page whose path holds an encoded dot or slash (`%2e`, `%2f`, `%5c`), a `;`, or a `.` or `..` segment, and a page with a port off `localhost`. It is a filter, not a boundary: it keeps out the honest mistake and the obvious bypass, such as `/realms/hub/%2e%2e/staff/login`. mimic applies the same guard (`pathRefused` in `passkey.go`), and both are tested against `testdata/passkey-policy.json`.
 
-There are three refusals in a row:
+There are four refusals in a row:
 - the extension's host-and-path check;
 - mimic's host check;
-- mimic's check of the page URL.
+- mimic's check of the page URL;
+- mimic's check that the host is bound to the tenant of the plugged keychain (`passkeys.hosts[].tenants`). The extension knows no tenants: this one is mimic's alone.
 
 The worker takes the page's URL from the browser, never from the page, and sends mimic its origin and path only: no query and no fragment, which carry a sign-in's session code and tab id. mimic logs the same. The refresh message of the options page is taken only from the extension's own options page (its sender id and URL), which opens in a tab like any page.
 

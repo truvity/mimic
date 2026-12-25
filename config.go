@@ -69,10 +69,25 @@ type Passkeys struct {
 //     development whose listed realms are the only ones there that keep passkeys (the amendment of ADR 0057).
 //   - WholeHost: the host is allowed for every page. It is allowed only for localhost and a `-test` host, which only
 //     tests use. An entry that has neither is refused, so an empty or missing paths list never means "the whole host".
+//
+// Tenants binds the host to the tenants whose keychains may register and sign there, each as <profile>/<name>. An entry
+// with paths must name at least one: a primary host belongs to one perimeter, and a keychain of another tenant must not
+// make or use passkeys there. On a whole_host entry it is optional, and none means every tenant.
 type PasskeyHost struct {
 	Host      string   `yaml:"host" json:"host"`
 	Paths     []string `yaml:"paths" json:"paths"`
 	WholeHost bool     `yaml:"whole_host" json:"whole_host"`
+	Tenants   []string `yaml:"tenants" json:"tenants"`
+}
+
+// admits says whether a keychain of the tenant at tenantPath (/<profile>/<name>) may register and sign on this host:
+// a tenant the entry names, or any tenant on a whole_host entry that names none. An entry with paths that names none
+// admits no tenant; Check refuses such an entry anyway.
+func (h *PasskeyHost) admits(tenantPath string) bool {
+	if len(h.Tenants) == 0 {
+		return h.WholeHost
+	}
+	return slices.Contains(h.Tenants, strings.TrimPrefix(tenantPath, "/"))
 }
 
 // Mail is where mimic reads the mail that its tenants' test domains receive: the HTTP API of the Mailpit that is the
@@ -271,14 +286,16 @@ func (c *Config) Check() error {
 		}
 	}
 	if c.Passkeys != nil {
-		errs = append(errs, c.Passkeys.check()...)
+		errs = append(errs, c.Passkeys.check(seen)...)
 	}
 	return errors.Join(errs...)
 }
 
 var passkeyPathRE = regexp.MustCompile(`^/([A-Za-z0-9._~-]+/)+$`)
 
-func (p *Passkeys) check() []error {
+// check refuses an allow-list that mimic must not run with. tenants holds the path (/<profile>/<name>) of every tenant
+// of the config, which an entry's tenants must name.
+func (p *Passkeys) check(tenants map[string]bool) []error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	if len(p.Hosts) == 0 {
@@ -311,6 +328,19 @@ func (p *Passkeys) check() []error {
 				bad("%s.paths: %q is not a path that starts and ends with /, once", at, x)
 			}
 			paths[x] = true
+		}
+		if !h.WholeHost && len(h.Tenants) == 0 {
+			bad("%s.tenants: a host with paths names the tenants whose keychains may sign there, as <profile>/<name>", at)
+		}
+		bound := map[string]bool{}
+		for _, x := range h.Tenants {
+			switch {
+			case bound[x]:
+				bad("%s.tenants: %q is listed twice", at, x)
+			case !tenants["/"+x]:
+				bad("%s.tenants: %q is not a tenant of this config, as <profile>/<name>", at, x)
+			}
+			bound[x] = true
 		}
 	}
 	return errs

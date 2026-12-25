@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -39,7 +40,7 @@ func withPasskeys(c *mimic.Config) {
 	c.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{
 		{Host: rpHost, WholeHost: true},
 		{Host: "localhost", WholeHost: true},
-		{Host: hubHost, Paths: []string{"/realms/hub/"}},
+		{Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"google/example-b"}},
 	}}
 }
 
@@ -539,8 +540,8 @@ func TestTheConfigRefusesAWildcardOrAnAddress(t *testing.T) {
 		}
 	}
 	for _, h := range []mimic.PasskeyHost{
-		{Host: hubHost, Paths: []string{"/realms/hub/"}}, {Host: rpHost, WholeHost: true}, {Host: "localhost", WholeHost: true},
-		{Host: rpHost, Paths: []string{"/realms/hub/"}},
+		{Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"google/example-b"}}, {Host: rpHost, WholeHost: true},
+		{Host: "localhost", WholeHost: true}, {Host: rpHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"entra/example-a"}},
 	} {
 		m := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
 		m.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}
@@ -553,6 +554,122 @@ func TestTheConfigRefusesAWildcardOrAnAddress(t *testing.T) {
 	if err := m.Check(); err == nil {
 		t.Error("no hosts: accepted")
 	}
+}
+
+// A host is bound to its tenants: a primary entry (paths) names them, `mimic check` refuses an unknown or repeated one,
+// and mimic refuses a registration or a sign-in with a keychain of a tenant the host is not bound to.
+func TestAHostBindsItsTenants(t *testing.T) {
+	t.Run("the config", func(t *testing.T) {
+		for name, h := range map[string]mimic.PasskeyHost{
+			"a primary entry without tenants":     {Host: hubHost, Paths: []string{"/realms/hub/"}},
+			"a primary entry with no tenants":     {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{}},
+			"an unknown tenant":                   {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"google/nobody"}},
+			"a tenant of another profile":         {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"entra/example-b"}},
+			"a tenant as a path":                  {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{tenantB}},
+			"a tenant by its name alone":          {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"example-b"}},
+			"a tenant listed twice":               {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"google/example-b", "google/example-b"}},
+			"an unknown tenant on a whole host":   {Host: rpHost, WholeHost: true, Tenants: []string{"google/nobody"}},
+			"a known and an unknown on paths too": {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"google/example-b", "entra/nobody"}},
+		} {
+			c := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
+			c.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}
+			if err := c.Check(); err == nil || !strings.Contains(err.Error(), "tenants") {
+				t.Errorf("%s: %v, want a refusal of tenants", name, err)
+			}
+		}
+		for name, h := range map[string]mimic.PasskeyHost{
+			"a primary entry of one tenant":  {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"google/example-b"}},
+			"a primary entry of two tenants": {Host: hubHost, Paths: []string{"/realms/hub/"}, Tenants: []string{"google/example-b", "entra/example-a"}},
+			"a whole host of one tenant":     {Host: rpHost, WholeHost: true, Tenants: []string{"entra/example-a"}},
+			"a whole host of every tenant":   {Host: rpHost, WholeHost: true},
+		} {
+			c := mimictest.Config(t, "http://127.0.0.1:1", "https://sluis.example")
+			c.Passkeys = &mimic.Passkeys{Hosts: []mimic.PasskeyHost{h}}
+			if err := c.Check(); err != nil {
+				t.Errorf("%s: refused: %v", name, err)
+			}
+		}
+	})
+
+	t.Run("the server", func(t *testing.T) {
+		var logs syncBuffer
+		m := mimictest.StartWith(t, func(c *mimic.Config) {
+			withPasskeys(c)
+			c.Passkeys.Hosts[0].Tenants = []string{"entra/example-a"} // the `-test` host: one tenant
+		}, mimic.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		const tenantA = "/entra/example-a"
+		b := m.HandOff("ci-job", []string{actAsB, mimic.DefaultActAs("example-a")})
+		hubPage := hubOrigin + "/realms/hub/login-actions/registration"
+
+		// The hub is bound to example-b: its keychain registers and signs there.
+		plugIn(t, m, b, tenantB, "alice")
+		if st, out := ceremony(t, m, b, "create", hubOrigin, hubPage, createOptions(hubHost, "user-b")); st != http.StatusOK {
+			t.Fatalf("create with a bound tenant's keychain: %d %v", st, out)
+		}
+		if st, out := ceremony(t, m, b, "get", hubOrigin, hubPage, getOptions(hubHost)); st != http.StatusOK {
+			t.Fatalf("get with a bound tenant's keychain: %d %v", st, out)
+		}
+		// example-a's keychain, in the same session that may act in both tenants, neither registers nor signs there.
+		plugIn(t, m, b, tenantA, "alice")
+		for _, kind := range []string{"create", "get"} {
+			opts := getOptions(hubHost)
+			if kind == "create" {
+				opts = createOptions(hubHost, "user-a")
+			}
+			st, out := ceremony(t, m, b, kind, hubOrigin, hubPage, opts)
+			if st != http.StatusForbidden || out["error"] != "NotAllowedError" || !strings.Contains(fmt.Sprint(out["error_description"]), "not bound") {
+				t.Errorf("%s with an unbound tenant's keychain: %d %v, want 403 NotAllowedError", kind, st, out)
+			}
+		}
+		if st, out := send(t, b, http.MethodGet, m.URL+tenantA+"/passkeys/alice", nil); st != http.StatusOK || len(out["credentials"].([]any)) != 0 {
+			t.Errorf("the refused create made a passkey: %d %v", st, out)
+		}
+		// A whole host bound to example-a takes example-a and refuses example-b; localhost, bound to none, takes both.
+		if st, out := ceremony(t, m, b, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-a")); st != http.StatusOK {
+			t.Errorf("create of example-a on its whole host: %d %v", st, out)
+		}
+		plugIn(t, m, b, tenantB, "alice")
+		if st, out := ceremony(t, m, b, "create", rpOrigin, rpOrigin+"/register", createOptions("", "user-b")); st != http.StatusForbidden {
+			t.Errorf("create of example-b on example-a's whole host: %d %v", st, out)
+		}
+		if st, out := ceremony(t, m, b, "create", "http://localhost:8080", "http://localhost:8080/", createOptions("", "user-b")); st != http.StatusOK {
+			t.Errorf("create of example-b on localhost: %d %v", st, out)
+		}
+		log := logs.String()
+		for _, want := range []string{"refused, the keychain's tenant is not bound to this host", "tenant=" + tenantA, "rp_id=" + hubHost, "sluis_sub="} {
+			if !strings.Contains(log, want) {
+				t.Errorf("the audit log lacks %q:\n%s", want, log)
+			}
+		}
+
+		// The allow-list and the page say which tenants each host takes.
+		st, out := send(t, http.DefaultClient, http.MethodGet, m.URL+"/passkeys/hosts", nil)
+		if st != http.StatusOK {
+			t.Fatalf("hosts: %d %v", st, out)
+		}
+		want := map[string]string{rpHost: "[entra/example-a]", "localhost": "[]", hubHost: "[google/example-b]"}
+		for _, h := range out["hosts"].([]any) {
+			e := h.(map[string]any)
+			got := "[]"
+			if l, ok := e["tenants"].([]any); ok {
+				got = fmt.Sprint(l)
+			}
+			if got != want[e["host"].(string)] {
+				t.Errorf("hosts: %s takes %s, want %s", e["host"], got, want[e["host"].(string)])
+			}
+		}
+		res, err := b.Get(m.URL + "/passkeys")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		for _, want := range []string{hubHost + ", under /realms/hub/, for the keychains of google/example-b", "localhost, every page, for the keychains of every tenant"} {
+			if !bytes.Contains(page, []byte(want)) {
+				t.Errorf("the page lacks %q:\n%s", want, page)
+			}
+		}
+	})
 }
 
 // syncBuffer is a log sink that the server's goroutines and the test share.
